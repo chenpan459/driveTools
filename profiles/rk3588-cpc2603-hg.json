@@ -1,0 +1,48 @@
+{
+  "id": "rk3588-cpc2603-hg",
+  "title": "rk3588-cpc2603-hg",
+  "model_hints": ["cpc2603"],
+  "paths": [
+    {
+      "id": "lt7911",
+      "title": "LT7911EX",
+      "summary": "HDMI → lt7911exc（I2C5 0x41）→ 两路 DPHY → CSI-2 → rkcif 拼帧 → video0",
+      "note": "桥片 sysfs 只读 fwversion、hpd_ctrl、pattern。不写 reset，不拉 HPD。芯片调试串口波特率 52000，本工具不连接串口。配置未写死 video 名字，按 /dev/video0 认这一路。",
+      "video": { "dev": "/dev/video0", "name": "" },
+      "subdev": { "dev": "/dev/v4l-subdev2", "name": "" },
+      "fourcc": "RGB3",
+      "grab_pix_fmt": "rgb24",
+      "grab_bpp": 3,
+      "media": "/dev/media0",
+      "media_keys": ["LT7911", "lt7911", "dcphy", "mipi0-csi2", "mipi1-csi2", "rkcif-mipi"],
+      "media_all": false,
+      "sysfs": {
+        "dir": "/sys/bus/i2c/devices/5-0041",
+        "attrs": ["fwversion", "hpd_ctrl", "pattern", "resolution"]
+      },
+      "hdmirx": false,
+      "i2c_detect": { "bus": 5, "addr": "41" },
+      "proc": ["/proc/rkcif-mipi-lvds", "/proc/rkcif-mipi-lvds1", "/proc/rkcif-mipi-lvds2"],
+      "dmesg_keys": ["samsung phy", "csi_num=0", "dcphy", "lt7911"]
+    },
+    {
+      "id": "hdmirx",
+      "title": "HDMI RX",
+      "summary": "HDMI → rockchip-hdmirx → stream_hdmirx",
+      "note": "不经过 LT7911，也不经过 CIF。文档默认 /dev/video11，另有记录用过 video22。以名字 stream_hdmirx 为准。",
+      "video": { "dev": "/dev/video11", "name": "stream_hdmirx" },
+      "subdev": null,
+      "fourcc": "BGR3",
+      "grab_pix_fmt": "bgr24",
+      "grab_bpp": 3,
+      "media": "",
+      "media_keys": [],
+      "media_all": false,
+      "sysfs": null,
+      "hdmirx": true,
+      "i2c_detect": null,
+      "proc": [],
+      "dmesg_keys": ["hdmirx"]
+    }
+  ]
+}

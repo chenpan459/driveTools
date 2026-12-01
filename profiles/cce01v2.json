@@ -1,0 +1,51 @@
+{
+  "id": "cce01v2",
+  "title": "CCE01V2（RK3576）",
+  "model_hints": ["cce01", "rk3576"],
+  "paths": [
+    {
+      "id": "cap0",
+      "title": "capture0",
+      "summary": "HDMI → LT6911C（I2C7 0x2b）→ csi2_dcphy0 → mipi0 → rkcif-mipi-lvds → video0",
+      "note": "主路，单路 4 lane Samsung MIPI DCPHY。ISP 和 VPSS 关掉。边带只记录不操作：复位 GPIO4_A6，插拔检测 GPIO4_B2 低有效，HPD GPIO3_C7。控制节点 /dev/v4l-subdev2。",
+      "video": { "dev": "/dev/video0", "name": "" },
+      "subdev": { "dev": "/dev/v4l-subdev2", "name": "" },
+      "fourcc": "BGR3",
+      "grab_pix_fmt": "bgr24",
+      "grab_bpp": 3,
+      "media": "/dev/media0",
+      "media_keys": ["lt6911", "rkcif-mipi-lvds", "dcphy"],
+      "media_all": false,
+      "sysfs": {
+        "dir": "/sys/bus/i2c/devices/7-002b",
+        "attrs": ["resolution", "hdmi_status", "hpd_ctl", "link_state"]
+      },
+      "hdmirx": false,
+      "i2c_detect": { "bus": 7, "addr": "2b" },
+      "proc": ["/proc/rkcif-mipi-lvds"],
+      "dmesg_keys": ["lt6911", "dcphy", "rkcif"]
+    },
+    {
+      "id": "cap1",
+      "title": "capture1",
+      "summary": "HDMI → LT6911C（I2C3 0x2b）→ 左右两路 DPHY → CIF COMBINE_ONE → video11",
+      "note": "副路。用户态只开左半 rkcif-mipi-lvds1 的 /dev/video11。右半 rkcif-mipi-lvds3 只参与拼接，本工具不打开它的 video 节点。边带只记录不操作：复位 GPIO4_A4，插拔检测 GPIO4_B0 低有效，HPD GPIO3_C6。控制节点 /dev/v4l-subdev5。",
+      "video": { "dev": "/dev/video11", "name": "" },
+      "subdev": { "dev": "/dev/v4l-subdev5", "name": "" },
+      "fourcc": "BGR3",
+      "grab_pix_fmt": "bgr24",
+      "grab_bpp": 3,
+      "media": "/dev/media0",
+      "media_keys": ["rkcif-mipi-lvds1", "rkcif-mipi-lvds3"],
+      "media_all": true,
+      "sysfs": {
+        "dir": "/sys/bus/i2c/devices/3-002b",
+        "attrs": ["resolution", "hdmi_status", "hpd_ctl", "link_state"]
+      },
+      "hdmirx": false,
+      "i2c_detect": { "bus": 3, "addr": "2b" },
+      "proc": ["/proc/rkcif-mipi-lvds1", "/proc/rkcif-mipi-lvds3"],
+      "dmesg_keys": ["lt6911", "rkcif"]
+    }
+  ]
+}
