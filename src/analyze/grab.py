@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageStat
 
-from profiles import FOURCC_INFO
+from analyze.profiles import FOURCC_INFO
 
 PIX_OF = {name: info[0] for name, info in FOURCC_INFO.items()}
 BPP_OF = {name: info[1] for name, info in FOURCC_INFO.items()}
@@ -325,7 +325,7 @@ def capture(session, path: dict, state, folder: Path, cancel) -> ImageInfo:
     if cancelled or cancel.is_set():
         _cleanup(session, pid)
         return _skip(pid, "已停止")
-    from probe import parse_markers
+    from analyze.probe import parse_markers
 
     parsed = parse_markers(text)
     format_text = parsed.get((pid, "format"))

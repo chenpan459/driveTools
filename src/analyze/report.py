@@ -6,9 +6,9 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from grab import ImageInfo
-from probe import PathState, ProbeResult, render_path
-from profiles import app_dir
+from analyze.grab import ImageInfo
+from analyze.probe import PathState, ProbeResult, render_path
+from analyze.profiles import app_dir
 
 
 def new_report_dir(host: str) -> Path:

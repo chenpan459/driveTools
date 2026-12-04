@@ -1,4 +1,4 @@
-"""编码卡视频节点窗口。"""
+"""主窗口：标题、设备栏，以及视频通路。"""
 
 from __future__ import annotations
 
@@ -10,23 +10,31 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from grab import ImageInfo, capture
-from hosts import find_host, load_hosts, save_hosts
-from probe import build_model_script, build_status_script, judge, parse_markers
-from profiles import app_dir
-from report import detail_text, new_report_dir, write_report
-from ssh_session import SshSession, explain
-from win_shell import open_external, open_folder
-
-BG = "#f4f6f8"
-PANEL = "#ffffff"
-TEXT = "#1b2430"
-MUTED = "#5c6b7a"
-GREEN = "#0b6a3c"
-AMBER = "#8a5600"
-RED = "#b42318"
-BLUE = "#1d4f91"
-GRAY = "#5c6b7a"
+from analyze.grab import ImageInfo, capture
+from analyze.probe import build_model_script, build_status_script, judge, parse_markers
+from analyze.profiles import app_dir
+from analyze.report import detail_text, new_report_dir, write_report
+from device.hosts import find_host, load_hosts, save_hosts
+from device.ssh_session import SshSession, explain
+from ui.kit import UiKit
+from ui.theme import (
+    AMBER,
+    BG,
+    BLUE,
+    GREEN,
+    LINE,
+    LINK_BG,
+    MUTED,
+    PANEL,
+    PANEL2,
+    PREVIEW_BG,
+    RED,
+    SOFT,
+    TEXT,
+    TONES,
+    VERSION,
+)
+from winutil.win_shell import open_external, open_folder
 
 STATUS_COLOR = {
     "正常": GREEN,
@@ -34,9 +42,9 @@ STATUS_COLOR = {
     "节点号偏移": AMBER,
     "占用": BLUE,
     "异常": RED,
-    "未查": GRAY,
-    "未完成": GRAY,
-    "跳过": GRAY,
+    "未查": MUTED,
+    "未完成": MUTED,
+    "跳过": MUTED,
 }
 
 
@@ -54,25 +62,25 @@ class DesktopApp:
         self.report_dir: Path | None = None
         self.photo = None
         self.preview_source = None
+        self.ui_font = ("Microsoft YaHei UI", 10) if sys.platform == "win32" else ("TkDefaultFont", 10)
+        self.mono = ("Consolas", 10) if sys.platform == "win32" else ("TkFixedFont", 10)
+        self.kit = UiKit(root, self.ui_font)
         self._build()
         self._reload_host_combo()
         self._fill_tree()
         root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build(self) -> None:
-        self.root.title("编码卡视频节点")
-        self.root.geometry("1200x780")
-        self.root.minsize(980, 640)
+        self.root.title(f"编码卡视频节点 {VERSION}")
+        self.root.geometry("1440x820")
+        self.root.minsize(1100, 640)
         self.root.configure(bg=BG)
-        family = "Microsoft YaHei UI" if sys.platform == "win32" else "DejaVu Sans"
-        mono = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
-        self.root.option_add("*Font", (family, 10))
-        style = ttk.Style()
-        style.configure("Treeview", rowheight=26)
-        style.configure("TButton", padding=(8, 4))
+        self.root.option_add("*Font", self.ui_font)
+        self._style()
+        self.kit.install_entry_clipboard()
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(2, weight=1)
 
-        top = tk.Frame(self.root, bg=BG)
-        top.pack(fill="x", padx=10, pady=(8, 4))
         self.board_var = tk.StringVar(value=self.boards[0]["title"])
         self.host_var = tk.StringVar()
         self.port_var = tk.StringVar(value="22")
@@ -82,59 +90,77 @@ class DesktopApp:
         self.saved_var = tk.StringVar()
         self.line_var = tk.StringVar(value="查询只读。抓图会打开视频节点并设置采集格式。")
 
-        self._label(top, "板卡", 0, 0)
-        self.board_box = ttk.Combobox(
-            top, textvariable=self.board_var, width=28, state="readonly",
-            values=[board["title"] for board in self.boards],
-        )
-        self.board_box.grid(row=0, column=1, padx=4, pady=3, sticky="w")
+        header = tk.Frame(self.root, bg=PANEL)
+        header.grid(row=0, column=0, sticky="ew")
+        tk.Frame(header, bg=LINE, height=1).pack(side="bottom", fill="x")
+        tk.Frame(header, bg=BLUE, width=4).pack(side="left", fill="y")
+        bar = tk.Frame(header, bg=PANEL, padx=16, pady=12)
+        bar.pack(side="left", fill="x", expand=True)
+        tk.Label(bar, text="编码卡视频节点", bg=PANEL, fg=TEXT, font=(self.ui_font[0], 15, "bold")).pack(side="left")
+        tk.Label(bar, text=f"v{VERSION}", bg=PANEL, fg=MUTED).pack(side="left", padx=(8, 0))
+        self.status_label = tk.Label(bar, textvariable=self.line_var, bg=PANEL, fg=MUTED, font=self.ui_font, anchor="w")
+        self.status_label.pack(side="left", fill="x", expand=True, padx=16)
+
+        device = tk.Frame(self.root, bg=PANEL)
+        device.grid(row=1, column=0, sticky="ew")
+        tk.Frame(device, bg=LINE, height=1).pack(side="bottom", fill="x")
+        controls = tk.Frame(device, bg=PANEL, padx=16, pady=10)
+        controls.pack(fill="x")
+        row1 = tk.Frame(controls, bg=PANEL)
+        row1.pack(fill="x")
+        self.board_box = self.kit.choice(row1, "板卡", self.board_var, 28, [board["title"] for board in self.boards])
         self.board_box.bind("<<ComboboxSelected>>", lambda _event: self._on_board())
-        self._label(top, "地址", 0, 2)
-        ttk.Entry(top, textvariable=self.host_var, width=18).grid(row=0, column=3, padx=4, pady=3)
-        self._label(top, "端口", 0, 4)
-        ttk.Entry(top, textvariable=self.port_var, width=6).grid(row=0, column=5, padx=4, pady=3)
-        self._label(top, "用户", 0, 6)
-        ttk.Entry(top, textvariable=self.user_var, width=10).grid(row=0, column=7, padx=4, pady=3)
-        self._label(top, "密码", 0, 8)
-        ttk.Entry(top, textvariable=self.password_var, width=14, show="*").grid(row=0, column=9, padx=4, pady=3)
+        self.kit.field(row1, "地址", self.host_var, 16)
+        self.kit.field(row1, "端口", self.port_var, 6)
+        self.kit.field(row1, "用户", self.user_var, 10)
+        tk.Label(row1, text="密码", bg=PANEL, fg=MUTED).pack(side="left")
+        secret = self.kit.entry(row1, self.password_var, 12)
+        secret.configure(show="*")
+        secret.pack(side="left", padx=(6, 14), ipady=4)
 
-        self._label(top, "密钥", 1, 0)
-        ttk.Entry(top, textvariable=self.key_var, width=42).grid(row=1, column=1, columnspan=3, padx=4, pady=3, sticky="we")
-        ttk.Button(top, text="选择", command=self._browse_key).grid(row=1, column=4, padx=4, pady=3)
-        self._label(top, "主机簿", 1, 5)
-        self.saved_box = ttk.Combobox(top, textvariable=self.saved_var, width=28, state="readonly")
-        self.saved_box.grid(row=1, column=6, columnspan=2, padx=4, pady=3, sticky="w")
+        row2 = tk.Frame(controls, bg=PANEL)
+        row2.pack(fill="x", pady=(8, 0))
+        tk.Label(row2, text="密钥", bg=PANEL, fg=MUTED).pack(side="left")
+        self.kit.entry(row2, self.key_var, 42).pack(side="left", padx=(6, 6), ipady=4)
+        self.kit.button(row2, "选择", self._browse_key, "file", "slate").pack(side="left", padx=(0, 14))
+        self.saved_box = self.kit.choice(row2, "主机簿", self.saved_var, 32, [])
         self.saved_box.bind("<<ComboboxSelected>>", lambda _event: self._apply_saved())
-        ttk.Button(top, text="保存", command=self._save_host).grid(row=1, column=8, padx=4, pady=3)
-        ttk.Button(top, text="删除", command=self._delete_host).grid(row=1, column=9, padx=4, pady=3, sticky="w")
+        self.kit.button(row2, "保存", self._save_host, "pin", "slate").pack(side="left", padx=(0, 6))
+        self.kit.button(row2, "删除", self._delete_host, "unlink", "red").pack(side="left")
 
-        actions = tk.Frame(self.root, bg=BG)
-        actions.pack(fill="x", padx=10, pady=4)
+        actions = tk.Frame(controls, bg=PANEL)
+        actions.pack(fill="x", pady=(10, 0))
         self.buttons = []
-        for text, command in (
-            ("连接", self._connect),
-            ("查询", self._query),
-            ("抓当前路", self._grab_current),
-            ("抓全部空闲路", self._grab_all),
+        for text, command, icon, tone in (
+            ("连接", self._connect, "link", "green"),
+            ("查询", self._query, "read", "blue"),
+            ("抓当前路", self._grab_current, "send", "amber"),
+            ("抓全部空闲路", self._grab_all, "download", "teal"),
         ):
-            button = ttk.Button(actions, text=text, command=command)
+            button = self.kit.button(actions, text, command, icon, tone)
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
-        self.stop_button = ttk.Button(actions, text="停止", command=self._stop, state="disabled")
+        self.stop_button = self.kit.button(actions, "停止", self._stop, "unlink", "red")
         self.stop_button.pack(side="left", padx=(0, 6))
-        ttk.Button(actions, text="打开结果目录", command=self._open_report).pack(side="left", padx=(8, 6))
-        ttk.Button(actions, text="用系统看图打开", command=self._open_image).pack(side="left")
+        self.stop_button.configure(state="disabled")
+        tk.Frame(actions, bg=LINE, width=1).pack(side="left", fill="y", padx=10, pady=2)
+        self.kit.button(actions, "打开结果目录", self._open_report, "folder", "slate").pack(side="left", padx=(0, 6))
+        self.kit.button(actions, "用系统看图打开", self._open_image, "external", "teal").pack(side="left")
 
-        self.model_label = tk.Label(self.root, text="型号：未连接", bg=BG, fg=MUTED, anchor="w")
-        self.model_label.pack(fill="x", padx=12)
+        self.model_label = tk.Label(
+            device, text="", bg=LINK_BG, fg=GREEN, anchor="w", padx=16, pady=6,
+            font=(self.ui_font[0], self.ui_font[1], "bold"),
+        )
 
-        paned = ttk.Panedwindow(self.root, orient="horizontal")
-        paned.pack(fill="both", expand=True, padx=10, pady=6)
-        left = tk.Frame(paned, bg=PANEL)
-        right = tk.Frame(paned, bg=PANEL)
-        paned.add(left, weight=1)
-        paned.add(right, weight=3)
+        body = tk.Frame(self.root, bg=BG)
+        body.grid(row=2, column=0, sticky="nsew", padx=16, pady=12)
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=3)
+        body.rowconfigure(0, weight=1)
 
+        left_outer, left = self.kit.card(body)
+        left_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        self.kit.heading(left, "视频通路")
         self.tree = ttk.Treeview(left, columns=("status",), show="tree headings", selectmode="browse")
         self.tree.heading("#0", text="通路")
         self.tree.heading("status", text="状态")
@@ -142,33 +168,69 @@ class DesktopApp:
         self.tree.column("status", width=90, anchor="center")
         for name, color in STATUS_COLOR.items():
             self.tree.tag_configure(name, foreground=color)
-        self.tree.pack(fill="both", expand=True, padx=6, pady=6)
+        self.tree.pack(fill="both", expand=True, pady=(10, 0))
         self.tree.bind("<<TreeviewSelect>>", lambda _event: self._show_selected())
 
-        self.detail = self._text(right, 12, mono)
-        self.detail.pack(fill="both", expand=True, padx=6, pady=(6, 3))
-        body = tk.Frame(right, bg=PANEL)
-        body.pack(fill="both", expand=True, padx=6, pady=(0, 6))
-        self.preview = tk.Label(body, text="无预览", bg="#e8eef3", fg=MUTED, width=48, height=12)
-        self.preview.pack(side="left", fill="both", expand=True, padx=(0, 6))
-        self.image_text = self._text(body, 12, mono)
+        right = tk.Frame(body, bg=BG)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=3)
+        right.rowconfigure(1, weight=2)
+        detail_outer, detail = self.kit.card(right)
+        detail_outer.grid(row=0, column=0, sticky="nsew", pady=(0, 12))
+        self.kit.heading(detail, "节点状态")
+        self.detail = self._text_panel(detail, 12)
+        self.detail.pack(fill="both", expand=True, pady=(10, 0))
+
+        image_outer, image = self.kit.card(right)
+        image_outer.grid(row=1, column=0, sticky="nsew")
+        self.kit.heading(image, "抓图")
+        preview_row = tk.Frame(image, bg=PANEL)
+        preview_row.pack(fill="both", expand=True, pady=(10, 0))
+        self.preview = tk.Label(preview_row, text="无预览", bg=PREVIEW_BG, fg=MUTED, width=42, height=10, font=self.ui_font)
+        self.preview.pack(side="left", fill="both", expand=True, padx=(0, 12))
+        self.image_text = self._text_panel(preview_row, 8)
         self.image_text.pack(side="left", fill="both", expand=True)
 
-        tk.Label(self.root, textvariable=self.line_var, bg=BG, fg=TEXT, anchor="w").pack(fill="x", padx=12, pady=(0, 8))
+    def _style(self) -> None:
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure(".", background=BG, foreground=TEXT, bordercolor=LINE, font=self.ui_font)
+        style.configure(
+            "Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
+            rowheight=32, borderwidth=0, font=self.ui_font,
+        )
+        style.configure(
+            "Treeview.Heading", background=PANEL2, foreground=MUTED, relief="flat",
+            font=(self.ui_font[0], self.ui_font[1], "bold"),
+        )
+        style.map("Treeview", background=[("selected", "#e4eef8")], foreground=[("selected", TEXT)])
+        style.configure(
+            "TCombobox", fieldbackground=PANEL, background=PANEL, foreground=TEXT,
+            arrowcolor=MUTED, padding=(6, 4), bordercolor=LINE,
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", PANEL)],
+            foreground=[("readonly", TEXT)],
+            selectbackground=[("readonly", "#e4eef8")],
+            selectforeground=[("readonly", TEXT)],
+        )
+        style.configure("Vertical.TScrollbar", background="#c5d0dc", troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
+        style.configure("Horizontal.TScrollbar", background="#c5d0dc", troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
 
-    def _label(self, parent, text: str, row: int, column: int) -> None:
-        tk.Label(parent, text=text, bg=BG, fg=TEXT).grid(row=row, column=column, padx=(8, 2), pady=3, sticky="e")
-
-    def _text(self, parent, height: int, mono: str) -> tk.Text:
-        widget = tk.Text(parent, height=height, wrap="word", bg=PANEL, fg=TEXT, relief="flat", font=(mono, 10))
-        widget.configure(state="disabled")
+    def _text_panel(self, parent, height: int) -> tk.Text:
+        widget = tk.Text(
+            parent, height=height, bg=SOFT, fg=TEXT, insertbackground=TEXT, relief="flat", wrap="word",
+            font=self.mono, padx=8, pady=8, insertwidth=0, cursor="xterm",
+            highlightthickness=1, highlightbackground=LINE, highlightcolor=LINE,
+        )
+        self.kit.selectable(widget)
         return widget
 
     def _set_text(self, widget: tk.Text, value: str) -> None:
-        widget.configure(state="normal")
         widget.delete("1.0", "end")
         widget.insert("1.0", value)
-        widget.configure(state="disabled")
 
     def _board(self) -> dict:
         chosen = self.board_var.get()
@@ -423,13 +485,18 @@ class DesktopApp:
 
     def _set_model(self, model: str, board: dict) -> None:
         if not model:
-            self.model_label.configure(text="型号：未读到", fg=MUTED)
+            self._show_link("型号：未读到", TONES["amber"][0], AMBER)
             return
         hints = [str(item).lower() for item in board.get("model_hints") or []]
         if any(hint in model.lower() for hint in hints):
-            self.model_label.configure(text=f"型号：{model}", fg=GREEN)
+            self._show_link(f"已连接，型号：{model}", LINK_BG, GREEN)
             return
-        self.model_label.configure(text=f"型号：{model}（与所选板卡不一致，仍按所选配置查询）", fg=AMBER)
+        self._show_link(f"型号：{model}（与所选板卡不一致，仍按所选配置查询）", TONES["amber"][0], AMBER)
+
+    def _show_link(self, text: str, bg: str, fg: str) -> None:
+        self.model_label.configure(text=text, bg=bg, fg=fg)
+        if not self.model_label.winfo_ismapped():
+            self.model_label.pack(fill="x")
 
     def _connect_task(self, form: dict) -> None:
         self._ensure(form)
@@ -486,7 +553,7 @@ class DesktopApp:
             self._set_line(f"抓图结束，图片在 {self.report_dir}")
 
     def _cleanup_remote(self, form: dict, pid: str) -> None:
-        from grab import remote_names
+        from analyze.grab import remote_names
 
         raw, png = remote_names(pid)
         try:
@@ -538,14 +605,14 @@ class DesktopApp:
             image.thumbnail((960, 540))
             self.preview_source = image
             self.photo = ImageTk.PhotoImage(image)
-            self.preview.configure(image=self.photo, text="")
+            self.preview.configure(image=self.photo, text="", bg=PREVIEW_BG)
             return
         self._clear_preview()
 
     def _clear_preview(self) -> None:
         self.photo = None
         self.preview_source = None
-        self.preview.configure(image="", text="无预览")
+        self.preview.configure(image="", text="无预览", bg=PREVIEW_BG, fg=MUTED)
 
     def _on_close(self) -> None:
         self.cancel.set()

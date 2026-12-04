@@ -27,7 +27,7 @@ ADDR_RE = re.compile(r"^[0-9a-f]{2}$")
 def app_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
+    return Path(__file__).resolve().parents[2]
 
 
 def profiles_dir() -> Path:

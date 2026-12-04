@@ -52,9 +52,9 @@ def install_frozen_excepthook() -> None:
 
 
 def check() -> int:
-    from grab import build_grab_script, choose_size, grab_forbidden, self_check_convert
-    from probe import PathState, build_status_script, self_check_judge, self_check_shell, status_forbidden
-    from profiles import load_profiles
+    from analyze.grab import build_grab_script, choose_size, grab_forbidden, self_check_convert
+    from analyze.probe import PathState, build_status_script, self_check_judge, self_check_shell, status_forbidden
+    from analyze.profiles import load_profiles
 
     boards = load_profiles()
     for board in boards:
@@ -98,10 +98,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.check:
         raise SystemExit(check())
-    from profiles import load_profiles
-    from win_shell import enable_windows_dpi
+    from analyze.profiles import load_profiles
+    from winutil.win_shell import enable_windows_dpi
     import tkinter as tk
-    from app_window import DesktopApp
+    from ui.app import DesktopApp
 
     enable_windows_dpi()
     boards = load_profiles()
