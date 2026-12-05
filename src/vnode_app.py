@@ -57,6 +57,7 @@ def check() -> int:
     from analyze.klog import build_klog_script, klog_forbidden, self_check_klog
     from analyze.probe import PathState, build_status_script, self_check_judge, self_check_shell, status_forbidden
     from analyze.profiles import load_profiles
+    from device.ota import self_check_ota
 
     boards = load_profiles()
     for board in boards:
@@ -82,6 +83,7 @@ def check() -> int:
     self_check_convert()
     self_check_avi()
     self_check_klog()
+    self_check_ota()
     bad = klog_forbidden(build_klog_script())
     if bad or "dmesg" not in build_klog_script():
         print(f"内核日志脚本不正确：{bad}", file=sys.stderr)

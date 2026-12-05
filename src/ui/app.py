@@ -16,10 +16,13 @@ from analyze.probe import build_model_script, build_status_script, judge, parse_
 from analyze.profiles import app_dir
 from analyze.report import detail_text, new_report_dir, write_report
 from device.hosts import find_host, load_hosts, save_hosts
+from device.ota import push_update, run_ota
 from device.ssh_session import SshSession, explain
 from ui.kit import UiKit
 from ui.klog_page import KlogPage
 from ui.media_page import MediaPage
+from ui.ota_page import OtaPage
+from ui.ssh_page import SshPage
 from ui.status_page import StatusPage
 from ui.theme import (
     AMBER,
@@ -132,11 +135,19 @@ class DesktopApp:
         self.status = StatusPage(self, notebook)
         self.media = MediaPage(self, notebook)
         self.klog = KlogPage(self, notebook)
+        self.ssh_page = SshPage(self, notebook)
+        self.ota = OtaPage(self, notebook)
         self.tree = self.status.tree
         self.detail = self.status.detail
         self.preview = self.status.preview
         self.image_text = self.status.image_text
-        self.buttons = [self.connect_button, *self.status.buttons, *self.media.buttons, *self.klog.buttons]
+        self.buttons = [
+            self.connect_button,
+            *self.status.buttons,
+            *self.media.buttons,
+            *self.klog.buttons,
+            *self.ota.buttons,
+        ]
 
     def _style(self) -> None:
         style = ttk.Style()
@@ -671,6 +682,64 @@ class DesktopApp:
 
         self._ui(show)
 
+    def _pick_ota(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="选择升级镜像",
+            filetypes=[("镜像", "*.img"), ("全部文件", "*.*")],
+        )
+        if chosen:
+            self.ota.image_var.set(chosen)
+
+    def _push_ota(self) -> None:
+        form = self._read_form()
+        local = self.ota.image_var.get().strip()
+        if not form:
+            return
+        if not local or not Path(local).is_file():
+            messagebox.showinfo("编码卡视频节点", "请选择升级镜像")
+            return
+        self._run(lambda: self._push_ota_task(form, Path(local)))
+
+    def _push_ota_task(self, form: dict, local: Path) -> None:
+        self._ensure(form)
+        if self.cancel.is_set():
+            self._set_line("已停止")
+            return
+        self._set_line(f"正在把 {local.name} 推送到 /userdata/update.img …")
+        listing = push_update(self.session, local, self._set_line, self.cancel)
+        text = f"本机文件：{local}\n板上路径：/userdata/update.img\n\n{listing}"
+
+        def show() -> None:
+            self.ota.show(text)
+            self.line_var.set("推送完成，板上已有 /userdata/update.img")
+
+        self._ui(show)
+
+    def _start_ota(self) -> None:
+        form = self._read_form()
+        if not form:
+            return
+        if not messagebox.askyesno(
+            "升级",
+            f"将在 {form['host']} 上对 /userdata/update.img 执行 update ota。\n设备会开始升级，连接可能会断开。继续？",
+        ):
+            return
+        self._run(lambda: self._ota_task(form))
+
+    def _ota_task(self, form: dict) -> None:
+        self._ensure(form)
+        if self.cancel.is_set():
+            self._set_line("已停止")
+            return
+        self._set_line("正在确认镜像并执行 update ota …")
+        text = run_ota(self.session, self.cancel)
+
+        def show() -> None:
+            self.ota.show(text)
+            self.line_var.set("update ota 已下发")
+
+        self._ui(show)
+
     def _grab_klog(self) -> None:
         form = self._read_form()
         if form:
@@ -697,13 +766,14 @@ class DesktopApp:
         (self.report_dir / "klog.txt").write_text(report, encoding="utf-8")
 
         def show() -> None:
-            self.klog.show(report, str(log_path))
+            self.klog.show(report, body, str(log_path))
             self.line_var.set(f"内核日志已分析，文件在 {log_path}")
 
         self._ui(show)
 
     def _on_close(self) -> None:
         self.media.stop_play()
+        self.ssh_page.shutdown()
         self.cancel.set()
         self.session.close()
         self.root.destroy()
