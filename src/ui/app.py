@@ -10,13 +10,17 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from analyze.grab import ImageInfo, capture
+from analyze.grab import ImageInfo, capture, capture_clip
+from analyze.klog import analyze_dmesg, board_keys, build_klog_script
 from analyze.probe import build_model_script, build_status_script, judge, parse_markers
 from analyze.profiles import app_dir
 from analyze.report import detail_text, new_report_dir, write_report
 from device.hosts import find_host, load_hosts, save_hosts
 from device.ssh_session import SshSession, explain
 from ui.kit import UiKit
+from ui.klog_page import KlogPage
+from ui.media_page import MediaPage
+from ui.status_page import StatusPage
 from ui.theme import (
     AMBER,
     BG,
@@ -28,24 +32,12 @@ from ui.theme import (
     PANEL,
     PANEL2,
     PREVIEW_BG,
-    RED,
     SOFT,
     TEXT,
     TONES,
     VERSION,
 )
 from winutil.win_shell import open_external, open_folder
-
-STATUS_COLOR = {
-    "正常": GREEN,
-    "无信号": AMBER,
-    "节点号偏移": AMBER,
-    "占用": BLUE,
-    "异常": RED,
-    "未查": MUTED,
-    "未完成": MUTED,
-    "跳过": MUTED,
-}
 
 
 class DesktopApp:
@@ -82,10 +74,10 @@ class DesktopApp:
         self.root.rowconfigure(2, weight=1)
 
         self.board_var = tk.StringVar(value=self.boards[0]["title"])
-        self.host_var = tk.StringVar()
+        self.host_var = tk.StringVar(value="172.21.60.235")
         self.port_var = tk.StringVar(value="22")
         self.user_var = tk.StringVar(value="root")
-        self.password_var = tk.StringVar()
+        self.password_var = tk.StringVar(value="bymt2023")
         self.key_var = tk.StringVar()
         self.saved_var = tk.StringVar()
         self.line_var = tk.StringVar(value="查询只读。抓图会打开视频节点并设置采集格式。")
@@ -113,10 +105,12 @@ class DesktopApp:
         self.kit.field(row1, "地址", self.host_var, 16)
         self.kit.field(row1, "端口", self.port_var, 6)
         self.kit.field(row1, "用户", self.user_var, 10)
-        tk.Label(row1, text="密码", bg=PANEL, fg=MUTED).pack(side="left")
-        secret = self.kit.entry(row1, self.password_var, 12)
-        secret.configure(show="*")
-        secret.pack(side="left", padx=(6, 14), ipady=4)
+        self.kit.field(row1, "密码", self.password_var, 12)
+        self.connect_button = self.kit.button(row1, "连接", self._connect, "link", "green")
+        self.connect_button.pack(side="left", padx=(0, 6))
+        self.stop_button = self.kit.button(row1, "停止", self._stop, "unlink", "red")
+        self.stop_button.pack(side="left")
+        self.stop_button.configure(state="disabled")
 
         row2 = tk.Frame(controls, bg=PANEL)
         row2.pack(fill="x", pady=(8, 0))
@@ -128,69 +122,21 @@ class DesktopApp:
         self.kit.button(row2, "保存", self._save_host, "pin", "slate").pack(side="left", padx=(0, 6))
         self.kit.button(row2, "删除", self._delete_host, "unlink", "red").pack(side="left")
 
-        actions = tk.Frame(controls, bg=PANEL)
-        actions.pack(fill="x", pady=(10, 0))
-        self.buttons = []
-        for text, command, icon, tone in (
-            ("连接", self._connect, "link", "green"),
-            ("查询", self._query, "read", "blue"),
-            ("抓当前路", self._grab_current, "send", "amber"),
-            ("抓全部空闲路", self._grab_all, "download", "teal"),
-        ):
-            button = self.kit.button(actions, text, command, icon, tone)
-            button.pack(side="left", padx=(0, 6))
-            self.buttons.append(button)
-        self.stop_button = self.kit.button(actions, "停止", self._stop, "unlink", "red")
-        self.stop_button.pack(side="left", padx=(0, 6))
-        self.stop_button.configure(state="disabled")
-        tk.Frame(actions, bg=LINE, width=1).pack(side="left", fill="y", padx=10, pady=2)
-        self.kit.button(actions, "打开结果目录", self._open_report, "folder", "slate").pack(side="left", padx=(0, 6))
-        self.kit.button(actions, "用系统看图打开", self._open_image, "external", "teal").pack(side="left")
-
         self.model_label = tk.Label(
             device, text="", bg=LINK_BG, fg=GREEN, anchor="w", padx=16, pady=6,
             font=(self.ui_font[0], self.ui_font[1], "bold"),
         )
 
-        body = tk.Frame(self.root, bg=BG)
-        body.grid(row=2, column=0, sticky="nsew", padx=16, pady=12)
-        body.columnconfigure(0, weight=1)
-        body.columnconfigure(1, weight=3)
-        body.rowconfigure(0, weight=1)
-
-        left_outer, left = self.kit.card(body)
-        left_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
-        self.kit.heading(left, "视频通路")
-        self.tree = ttk.Treeview(left, columns=("status",), show="tree headings", selectmode="browse")
-        self.tree.heading("#0", text="通路")
-        self.tree.heading("status", text="状态")
-        self.tree.column("#0", width=150, stretch=True)
-        self.tree.column("status", width=90, anchor="center")
-        for name, color in STATUS_COLOR.items():
-            self.tree.tag_configure(name, foreground=color)
-        self.tree.pack(fill="both", expand=True, pady=(10, 0))
-        self.tree.bind("<<TreeviewSelect>>", lambda _event: self._show_selected())
-
-        right = tk.Frame(body, bg=BG)
-        right.grid(row=0, column=1, sticky="nsew")
-        right.columnconfigure(0, weight=1)
-        right.rowconfigure(0, weight=3)
-        right.rowconfigure(1, weight=2)
-        detail_outer, detail = self.kit.card(right)
-        detail_outer.grid(row=0, column=0, sticky="nsew", pady=(0, 12))
-        self.kit.heading(detail, "节点状态")
-        self.detail = self._text_panel(detail, 12)
-        self.detail.pack(fill="both", expand=True, pady=(10, 0))
-
-        image_outer, image = self.kit.card(right)
-        image_outer.grid(row=1, column=0, sticky="nsew")
-        self.kit.heading(image, "抓图")
-        preview_row = tk.Frame(image, bg=PANEL)
-        preview_row.pack(fill="both", expand=True, pady=(10, 0))
-        self.preview = tk.Label(preview_row, text="无预览", bg=PREVIEW_BG, fg=MUTED, width=42, height=10, font=self.ui_font)
-        self.preview.pack(side="left", fill="both", expand=True, padx=(0, 12))
-        self.image_text = self._text_panel(preview_row, 8)
-        self.image_text.pack(side="left", fill="both", expand=True)
+        notebook = ttk.Notebook(self.root)
+        notebook.grid(row=2, column=0, sticky="nsew")
+        self.status = StatusPage(self, notebook)
+        self.media = MediaPage(self, notebook)
+        self.klog = KlogPage(self, notebook)
+        self.tree = self.status.tree
+        self.detail = self.status.detail
+        self.preview = self.status.preview
+        self.image_text = self.status.image_text
+        self.buttons = [self.connect_button, *self.status.buttons, *self.media.buttons, *self.klog.buttons]
 
     def _style(self) -> None:
         style = ttk.Style()
@@ -218,6 +164,39 @@ class DesktopApp:
         )
         style.configure("Vertical.TScrollbar", background="#c5d0dc", troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
         style.configure("Horizontal.TScrollbar", background="#c5d0dc", troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
+        style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(16, 10, 16, 0))
+        style.configure(
+            "TNotebook.Tab", background=PANEL, foreground=TEXT, padding=(14, 6, 14, 6),
+            font=self.ui_font, borderwidth=1, relief="flat",
+        )
+        same = (14, 6, 14, 6)
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", "#d5dbe2"), ("!selected", PANEL)],
+            foreground=[("selected", TEXT), ("!selected", TEXT)],
+            padding=[("selected", same), ("!selected", same)],
+            expand=[("selected", (0, 0, 0, 0)), ("!selected", (0, 0, 0, 0))],
+            lightcolor=[("selected", "#d5dbe2"), ("!selected", PANEL)],
+            darkcolor=[("selected", "#d5dbe2"), ("!selected", PANEL)],
+            bordercolor=[("selected", LINE), ("!selected", LINE)],
+        )
+        style.layout(
+            "TNotebook.Tab",
+            [
+                ("Notebook.tab", {
+                    "sticky": "nswe",
+                    "children": [
+                        ("Notebook.padding", {
+                            "side": "top",
+                            "sticky": "nswe",
+                            "children": [
+                                ("Notebook.label", {"side": "left", "sticky": ""}),
+                            ],
+                        })
+                    ],
+                })
+            ],
+        )
 
     def _text_panel(self, parent, height: int) -> tk.Text:
         widget = tk.Text(
@@ -248,6 +227,8 @@ class DesktopApp:
         self._set_text(self.detail, "")
         self._set_text(self.image_text, "")
         self._clear_preview()
+        self.media.refresh_paths()
+        self.media.clear()
 
     def _fill_tree(self) -> None:
         self.tree.delete(*self.tree.get_children())
@@ -433,8 +414,8 @@ class DesktopApp:
             button.configure(state=state)
         self.stop_button.configure(state="normal" if busy else "disabled")
         box_state = "disabled" if busy else "readonly"
-        self.board_box.configure(state=box_state)
-        self.saved_box.configure(state=box_state)
+        for box in (self.board_box, self.saved_box, self.media.path_box, self.media.size_box):
+            box.configure(state=box_state)
 
     def _ui(self, callback) -> None:
         try:
@@ -600,21 +581,129 @@ class DesktopApp:
         self._show_preview(info.png_path if info else "")
 
     def _show_preview(self, png: str) -> None:
+        self._show_preview_on(self.preview, png)
+
+    def _show_preview_on(self, label: tk.Label, png: str) -> None:
         if png and Path(png).is_file():
             image = Image.open(png)
             image.thumbnail((960, 540))
-            self.preview_source = image
-            self.photo = ImageTk.PhotoImage(image)
-            self.preview.configure(image=self.photo, text="", bg=PREVIEW_BG)
+            label._photo = ImageTk.PhotoImage(image)
+            label.configure(image=label._photo, text="", bg=PREVIEW_BG)
             return
-        self._clear_preview()
+        label._photo = None
+        label.configure(image="", text="无预览", bg=PREVIEW_BG, fg=MUTED)
 
     def _clear_preview(self) -> None:
         self.photo = None
         self.preview_source = None
-        self.preview.configure(image="", text="无预览", bg=PREVIEW_BG, fg=MUTED)
+        self._show_preview_on(self.preview, "")
+
+    def _media_still(self) -> None:
+        form = self._read_form()
+        path, size = self.media.chosen()
+        if not form or path is None:
+            return
+        if self.result is None or self.result.board_id != form["board"]["id"]:
+            messagebox.showinfo("编码卡视频节点", "请先在节点状态页查询")
+            return
+        self.media.stop_play()
+        self._run(lambda: self._media_still_task(form, path, size))
+
+    def _media_clip(self) -> None:
+        form = self._read_form()
+        path, size = self.media.chosen()
+        if not form or path is None:
+            return
+        if self.result is None or self.result.board_id != form["board"]["id"]:
+            messagebox.showinfo("编码卡视频节点", "请先在节点状态页查询")
+            return
+        self.media.stop_play()
+        self._run(lambda: self._media_clip_task(form, path, size))
+
+    def _media_state(self, form: dict, path: dict):
+        if self.result is None:
+            return None
+        return next((item for item in self.result.paths if item.path_id == path["id"]), None)
+
+    def _media_still_task(self, form: dict, path: dict, size: tuple[int, int]) -> None:
+        self._ensure(form)
+        if self.cancel.is_set():
+            self._set_line("已停止")
+            return
+        if self.report_dir is None:
+            self.report_dir = new_report_dir(form["host"])
+        width, height = size
+        self._set_line(f"正在按 {width}x{height} 抓 {path['title']} …")
+        info = capture(
+            self.session, path, self._media_state(form, path), self.report_dir, self.cancel,
+            size=size, stem=f"{path['id']}_{width}x{height}",
+        )
+        self._cleanup_remote(form, path["id"])
+        (self.report_dir / f"{path['id']}_{width}x{height}_image.txt").write_text(info.render(), encoding="utf-8")
+
+        def show() -> None:
+            self.media.show(info.render(), info.png_path, [], "")
+            self.line_var.set(f"抓图结束，图片在 {self.report_dir}")
+
+        self._ui(show)
+
+    def _media_clip_task(self, form: dict, path: dict, size: tuple[int, int]) -> None:
+        self._ensure(form)
+        if self.cancel.is_set():
+            self._set_line("已停止")
+            return
+        if self.report_dir is None:
+            self.report_dir = new_report_dir(form["host"])
+        width, height = size
+        self._set_line(f"正在按 {width}x{height} 抓 {path['title']} 的视频…")
+        info, frames = capture_clip(
+            self.session, path, self._media_state(form, path), self.report_dir, self.cancel, width, height,
+        )
+        self._cleanup_remote(form, path["id"])
+        (self.report_dir / f"{path['id']}_{width}x{height}_image.txt").write_text(info.render(), encoding="utf-8")
+
+        def show() -> None:
+            self.media.show(info.render(), "" if frames else info.png_path, frames, info.video_path)
+            if info.video_path:
+                self.line_var.set(f"视频已生成，点击播放。文件在 {info.video_path}")
+            else:
+                self.line_var.set(info.judgement or "没有生成视频")
+
+        self._ui(show)
+
+    def _grab_klog(self) -> None:
+        form = self._read_form()
+        if form:
+            self._run(lambda: self._klog_task(form))
+
+    def _klog_task(self, form: dict) -> None:
+        self._ensure(form)
+        if self.cancel.is_set():
+            self._set_line("已停止")
+            return
+        self._set_line("正在读取内核日志…")
+        text, timed_out, cancelled = self.session.run_script(build_klog_script(), 20, self.cancel)
+        section = parse_markers(text).get(("klog", "dmesg"))
+        body = section.text if section else ""
+        report = analyze_dmesg(body, board_keys(form["board"]))
+        if cancelled:
+            report = "已停止，下面是已返回的部分。\n" + report
+        elif timed_out:
+            report = "读取超时，下面是已返回的部分。\n" + report
+        if self.report_dir is None:
+            self.report_dir = new_report_dir(form["host"])
+        log_path = self.report_dir / "dmesg.txt"
+        log_path.write_text(body, encoding="utf-8")
+        (self.report_dir / "klog.txt").write_text(report, encoding="utf-8")
+
+        def show() -> None:
+            self.klog.show(report, str(log_path))
+            self.line_var.set(f"内核日志已分析，文件在 {log_path}")
+
+        self._ui(show)
 
     def _on_close(self) -> None:
+        self.media.stop_play()
         self.cancel.set()
         self.session.close()
         self.root.destroy()

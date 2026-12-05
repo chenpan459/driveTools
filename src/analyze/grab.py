@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +33,7 @@ class ImageInfo:
     center: tuple[int, int, int] | None = None
     nonzero: str = ""
     png_path: str = ""
+    video_path: str = ""
     raw_path: str = ""
     board_png: str = ""
     note: str = ""
@@ -55,6 +57,8 @@ class ImageInfo:
             f"非零比例：{self.nonzero}",
             f"本地文件：{self.png_path}",
         ]
+        if self.video_path:
+            rows.append(f"视频：{self.video_path}")
         if self.board_png:
             rows.append(f"板上转换：{self.board_png}")
         if self.raw_path:
@@ -73,11 +77,13 @@ def _rgb(pixel: tuple[int, int, int] | None) -> str:
     return f"R={pixel[0]} G={pixel[1]} B={pixel[2]}"
 
 
-def build_grab_script(path: dict, dev: str, width: int, height: int, fourcc: str) -> str:
-    """只设置采集格式并抓 3 帧。不写 EDID、HPD、复位。"""
+def build_grab_script(path: dict, dev: str, width: int, height: int, fourcc: str, frames: int = 3) -> str:
+    """只设置采集格式并抓帧。默认 3 帧。不写 EDID、HPD、复位。"""
     pid = path["id"]
     fallback = path["grab_pix_fmt"]
-    return "\n".join([
+    count = max(1, int(frames))
+    wait = 15 if count <= 3 else min(40, 10 + count * 2)
+    lines = [
         "export LC_ALL=C",
         "set +e",
         f"dev={dev}",
@@ -95,9 +101,9 @@ def build_grab_script(path: dict, dev: str, width: int, height: int, fourcc: str
         f"echo \"===END {pid} format $?===\"",
         f"echo \"===BEGIN {pid} stream===\"",
         "if command -v timeout >/dev/null 2>&1; then",
-        "  timeout 15 v4l2-ctl -d \"$dev\" --stream-no-query --stream-mmap --stream-count=3 --stream-to=\"$raw\" 2>&1",
+        f"  timeout {wait} v4l2-ctl -d \"$dev\" --stream-no-query --stream-mmap --stream-count={count} --stream-to=\"$raw\" 2>&1",
         "else",
-        "  v4l2-ctl -d \"$dev\" --stream-no-query --stream-mmap --stream-count=3 --stream-to=\"$raw\" 2>&1",
+        f"  v4l2-ctl -d \"$dev\" --stream-no-query --stream-mmap --stream-count={count} --stream-to=\"$raw\" 2>&1",
         "fi",
         f"echo \"===END {pid} stream $?===\"",
         f"echo \"===BEGIN {pid} ffmpeg===\"",
@@ -125,7 +131,21 @@ def build_grab_script(path: dict, dev: str, width: int, height: int, fourcc: str
         "fi",
         f"echo \"===END {pid} ffmpeg $?===\"",
         "",
-    ])
+    ]
+    if count == 3:
+        return "\n".join(lines)
+    skipped = [
+        f"echo \"===BEGIN {pid} ffmpeg===\"",
+        "echo SKIP_FFMPEG",
+        f"echo \"===END {pid} ffmpeg 0===\"",
+        "",
+    ]
+    head = []
+    for line in lines:
+        if line.startswith(f"echo \"===BEGIN {pid} ffmpeg===\""):
+            break
+        head.append(line)
+    return "\n".join(head + skipped)
 
 
 def choose_size(state, path: dict) -> tuple[int, int, str]:
@@ -294,19 +314,35 @@ def remote_names(path_id: str) -> tuple[str, str]:
     return f"/tmp/vcheck_{path_id}.raw", f"/tmp/vcheck_{path_id}.png"
 
 
-def grab_forbidden(script: str) -> list[str]:
+def script_forbidden(script: str) -> list[str]:
     bad = []
     for token in ("echo on", "echo off", "echo 1 >", "--set-edid", "--set-dv-bt-timings", "fuser", "> /sys/"):
         if token in script:
             bad.append(token)
-    if "--set-fmt-video" not in script or "--stream-count=3" not in script:
+    if "--set-fmt-video" not in script:
+        bad.append("缺少设格式")
+    return bad
+
+
+def grab_forbidden(script: str) -> list[str]:
+    bad = script_forbidden(script)
+    if "--stream-count=3" not in script:
         bad.append("缺少设格式或抓 3 帧")
     if "select=eq(n\\,2)" not in script:
         bad.append("缺少最后一帧选择")
     return bad
 
 
-def capture(session, path: dict, state, folder: Path, cancel) -> ImageInfo:
+def capture(
+    session,
+    path: dict,
+    state,
+    folder: Path,
+    cancel,
+    size: tuple[int, int] | None = None,
+    stem: str | None = None,
+    frames: int = 3,
+) -> ImageInfo:
     """抓当前通路。状态异常或被占用时不打开节点。"""
     pid = path["id"]
     if state is None or state.status in {"未查", "未完成"}:
@@ -319,9 +355,15 @@ def capture(session, path: dict, state, folder: Path, cancel) -> ImageInfo:
         return _skip(pid, "节点被占用，不抓图。" + detail)
     if cancel.is_set():
         return _skip(pid, "已停止")
-    width, height, source = choose_size(state, path)
-    script = build_grab_script(path, state.resolved_dev, width, height, path["fourcc"])
-    text, timed_out, cancelled = session.run_script(script, 20, cancel)
+    count = max(1, int(frames))
+    if size:
+        width, height = int(size[0]), int(size[1])
+        source = f"指定 {width}x{height}"
+    else:
+        width, height, source = choose_size(state, path)
+    script = build_grab_script(path, state.resolved_dev, width, height, path["fourcc"], count)
+    wait = 15 if count <= 3 else min(40, 10 + count * 2)
+    text, timed_out, cancelled = session.run_script(script, 20 if count <= 3 else wait + 90, cancel)
     if cancelled or cancel.is_set():
         _cleanup(session, pid)
         return _skip(pid, "已停止")
@@ -334,9 +376,10 @@ def capture(session, path: dict, state, folder: Path, cancel) -> ImageInfo:
     use_h = read_h or height
     use_cc = read_cc if read_cc in BPP_OF else path["fourcc"]
     remote_raw, remote_png = remote_names(pid)
-    local_raw = folder / f"{pid}.raw"
-    local_png = folder / f"{pid}.png"
-    board_png = folder / f"{pid}_board.png"
+    name = stem or pid
+    local_raw = folder / f"{name}.raw"
+    local_png = folder / f"{name}.png"
+    board_png = folder / f"{name}_board.png"
     stream = parsed.get((pid, "stream"))
     stream_code = stream.code if stream else 1
     try:
@@ -386,6 +429,57 @@ def capture(session, path: dict, state, folder: Path, cancel) -> ImageInfo:
     if info.judgement not in {"有图像数据", "接近全黑"}:
         info.stream_text = _tail(text)
     return info
+
+
+def clip_frame_count(width: int, height: int) -> int:
+    """分辨率越高，短片帧数越少，避免一次取回过大的原始流。"""
+    pixels = width * height
+    if pixels >= 3840 * 2160:
+        return 4
+    if pixels >= 2560 * 1440:
+        return 8
+    return 12
+
+
+def capture_clip(session, path: dict, state, folder: Path, cancel, width: int, height: int) -> tuple[ImageInfo, list[Image.Image]]:
+    """按指定分辨率抓短片，本机转成可播放的 MJPEG 视频，并留下缩略帧。"""
+    from analyze.clip import write_mjpeg_avi
+
+    count = clip_frame_count(width, height)
+    stem = f"{path['id']}_{width}x{height}"
+    info = capture(session, path, state, folder, cancel, size=(width, height), stem=stem, frames=count)
+    if not info.raw_path or info.judgement in {"跳过", "抓图超时", "没有拿到帧", "数据长度不符", "无法按该格式转换"}:
+        return info, []
+    if cancel.is_set():
+        info.judgement = "已停止"
+        info.lines = ["已停止"]
+        return info, []
+    raw = Path(info.raw_path).read_bytes()
+    frame_bytes = info.frame_bytes
+    if frame_bytes <= 0 or len(raw) < frame_bytes or len(raw) % frame_bytes != 0:
+        info.judgement = "数据长度不符"
+        return info, []
+    thumbs: list[Image.Image] = []
+    jpegs: list[bytes] = []
+    for offset in range(0, len(raw), frame_bytes):
+        if cancel.is_set():
+            info.judgement = "已停止"
+            info.lines = ["已停止"]
+            return info, []
+        image = frame_to_image(raw[offset:offset + frame_bytes], info.width, info.height, info.fourcc)
+        buf = io.BytesIO()
+        image.save(buf, format="JPEG", quality=80)
+        jpegs.append(buf.getvalue())
+        thumb = image.copy()
+        thumb.thumbnail((960, 540))
+        thumbs.append(thumb)
+    video = folder / f"{stem}.avi"
+    write_mjpeg_avi(video, jpegs, info.width, info.height, 8)
+    info.video_path = str(video)
+    info.frames = len(thumbs)
+    note = f"本机把 {len(thumbs)} 帧转成视频，每秒 8 帧"
+    info.note = f"{info.note}；{note}" if info.note else note
+    return info, thumbs
 
 
 def _skip(path_id: str, reason: str) -> ImageInfo:
