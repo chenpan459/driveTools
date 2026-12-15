@@ -53,6 +53,8 @@ a = Analysis(
     datas=[
         (str(src.parent / "profiles"), "profiles"),
         (str(src / "assets" / "icons"), "assets/icons"),
+        (str(src / "assets" / "app.ico"), "assets"),
+        (str(src / "assets" / "app.png"), "assets"),
     ],
     hiddenimports=[
         "analyze",
@@ -119,4 +121,5 @@ exe = EXE(
     runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,
+    icon=str(src / "assets" / "app.ico"),
 )

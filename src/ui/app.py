@@ -45,6 +45,7 @@ from ui.theme import (
     TEXT,
     TONES,
     VERSION,
+    asset_path,
 )
 from winutil.win_shell import open_external, open_folder
 
@@ -73,6 +74,7 @@ class DesktopApp:
 
     def _build(self) -> None:
         self.root.title(f"编码卡视频节点 {VERSION}")
+        self._set_app_icon()
         self.root.geometry("1440x820")
         self.root.minsize(1100, 640)
         self.root.configure(bg=BG)
@@ -155,6 +157,18 @@ class DesktopApp:
             *self.cardlog.buttons,
             *self.ota.buttons,
         ]
+
+    def _set_app_icon(self) -> None:
+        ico = asset_path("app.ico")
+        png = asset_path("app.png")
+        try:
+            if sys.platform == "win32" and ico.is_file():
+                self.root.iconbitmap(default=str(ico))
+            elif png.is_file():
+                self._app_icon = tk.PhotoImage(file=str(png))
+                self.root.iconphoto(True, self._app_icon)
+        except tk.TclError:
+            pass
 
     def _style(self) -> None:
         style = ttk.Style()
