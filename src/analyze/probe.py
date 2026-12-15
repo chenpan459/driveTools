@@ -60,6 +60,7 @@ class ProbeResult:
     board_id: str
     model: str
     model_match: bool
+    version: str
     raw_text: str
     paths: list[PathState]
     timed_out: bool
@@ -74,6 +75,15 @@ def ere_escape(text: str) -> str:
     return re.sub(r"([.^$|()*+?{}\[\]\\])", r"\\\1", text)
 
 
+def _by_version_lines() -> list[str]:
+    return [
+        'echo "===BEGIN common version==="',
+        "sed -n 's/^BY_VERSION=\"\\{0,1\\}\\([^\"]*\\)\"\\{0,1\\}.*/\\1/p' /etc/os-release 2>/dev/null | head -n 1",
+        "echo",
+        'echo "===END common version $?==="',
+    ]
+
+
 def build_model_script() -> str:
     return "\n".join([
         "export LC_ALL=C",
@@ -82,6 +92,7 @@ def build_model_script() -> str:
         "tr -d '\\0' < /proc/device-tree/model 2>/dev/null",
         "echo",
         "echo \"===END common model $?===\"",
+        *_by_version_lines(),
         "",
     ])
 
@@ -107,6 +118,7 @@ def build_status_script(board: dict) -> str:
         "tr -d '\\0' < /proc/device-tree/model 2>/dev/null",
         "echo",
         "echo \"===END common model $?===\"",
+        *_by_version_lines(),
         "echo \"===BEGIN common videos===\"",
         "printf '%s\\n' \"$video_list\"",
         "echo \"===END common videos $?===\"",
@@ -366,6 +378,7 @@ def parse_markers(text: str) -> dict[tuple[str, str], Section]:
 def judge(board: dict, text: str, timed_out: bool = False, cancelled: bool = False) -> ProbeResult:
     sections = parse_markers(text)
     model = _section_text(sections, "common", "model").strip()
+    version = _section_line(sections, "common", "version")
     hints = [str(item).lower() for item in board.get("model_hints") or []]
     model_match = (not model) or any(hint in model.lower() for hint in hints)
     paths = []
@@ -375,6 +388,7 @@ def judge(board: dict, text: str, timed_out: bool = False, cancelled: bool = Fal
         board_id=board["id"],
         model=model,
         model_match=model_match,
+        version=version,
         raw_text=text,
         paths=paths,
         timed_out=timed_out,
@@ -801,6 +815,11 @@ def _section_text(sections, pid: str, item: str) -> str:
     return section.text if section else ""
 
 
+def _section_line(sections, pid: str, item: str) -> str:
+    text = _section_text(sections, pid, item).strip()
+    return text.splitlines()[0].strip() if text else ""
+
+
 def _raw_for(pid: str, sections) -> str:
     chunks = []
     for (sid, item), section in sections.items():
@@ -811,6 +830,28 @@ def _raw_for(pid: str, sections) -> str:
 
 def _denied(text: str) -> bool:
     return bool(re.search(r"Permission denied|Operation not permitted|权限不够", text, re.I))
+
+
+def _self_check_version_sed() -> None:
+    import shutil
+    import subprocess
+
+    bash = shutil.which("bash")
+    if not bash:
+        return
+    script = "\n".join(_by_version_lines())
+    sample = 'NAME=Buildroot\nBY_VERSION="1.0.0.5"\nID=buildroot\n'
+    ran = subprocess.run(
+        [bash, "-c", script.replace("/etc/os-release", "/dev/stdin")],
+        input=sample,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    parsed = parse_markers(ran.stdout)
+    got = parsed.get(("common", "version"))
+    if got is None or got.text.strip() != "1.0.0.5":
+        raise RuntimeError(f"BY_VERSION 提取失败：{ran.stdout!r} {ran.stderr!r}")
 
 
 def self_check_judge(boards: list[dict]) -> None:
@@ -891,6 +932,11 @@ def self_check_judge(boards: list[dict]) -> None:
     parsed = parse_markers("===BEGIN common model===\nrk3588\n===END common model 0===\n")
     if parsed[("common", "model")].text.strip() != "rk3588" or parsed[("common", "model")].code != 0:
         raise RuntimeError("标记解析失败")
+    version_text = "===BEGIN common version===\n1.0.0.5\n===END common version 0===\n"
+    judged = judge(cpc, version_text)
+    if judged.version != "1.0.0.5":
+        raise RuntimeError(f"BY_VERSION 没有读出：{judged.version!r}")
+    _self_check_version_sed()
 
 
 def _sections(pid: str, items: dict[str, str]) -> dict[tuple[str, str], Section]:

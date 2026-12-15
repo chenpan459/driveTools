@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+from analyze.cardlog import analyze_cardlog, build_cardlog_script, raw_cardlog
 from analyze.grab import ImageInfo, capture, capture_clip
 from analyze.klog import analyze_dmesg, board_keys, build_klog_script
 from analyze.probe import build_model_script, build_status_script, judge, parse_markers
@@ -19,6 +20,7 @@ from device.hosts import find_host, load_hosts, save_hosts
 from device.ota import push_update, run_ota
 from device.ssh_session import SshSession, explain
 from ui.kit import UiKit
+from ui.cardlog_page import CardLogPage
 from ui.klog_page import KlogPage
 from ui.media_page import MediaPage
 from ui.ota_page import OtaPage
@@ -135,6 +137,7 @@ class DesktopApp:
         self.status = StatusPage(self, notebook)
         self.media = MediaPage(self, notebook)
         self.klog = KlogPage(self, notebook)
+        self.cardlog = CardLogPage(self, notebook)
         self.ssh_page = SshPage(self, notebook)
         self.ota = OtaPage(self, notebook)
         self.tree = self.status.tree
@@ -146,6 +149,7 @@ class DesktopApp:
             *self.status.buttons,
             *self.media.buttons,
             *self.klog.buttons,
+            *self.cardlog.buttons,
             *self.ota.buttons,
         ]
 
@@ -456,7 +460,7 @@ class DesktopApp:
         item = find_host(self.hosts, form["host"], form["port"])
         return item["fingerprint"] if item else ""
 
-    def _ensure(self, form: dict) -> None:
+    def _ensure(self, form: dict, read_model: bool = True) -> None:
         if self.session.active() and self.session.host == form["host"] and self.session.port == form["port"]:
             return
         self._set_line(f"正在连接 {form['host']} …")
@@ -465,25 +469,30 @@ class DesktopApp:
             self._known_fingerprint(form), self._ask_fingerprint,
         )
         self._upsert(form, fingerprint)
-        self._read_model(form)
+        if read_model:
+            self._read_model(form)
 
     def _read_model(self, form: dict) -> None:
         text, _timed_out, cancelled = self.session.run_script(build_model_script(), 8, self.cancel)
         if cancelled or self.cancel.is_set():
             return
-        section = parse_markers(text).get(("common", "model"))
-        model = section.text.strip() if section else ""
-        self._ui(lambda: self._set_model(model, form["board"]))
+        sections = parse_markers(text)
+        model_section = sections.get(("common", "model"))
+        version_section = sections.get(("common", "version"))
+        model = model_section.text.strip() if model_section else ""
+        version = version_section.text.strip().splitlines()[0].strip() if version_section and version_section.text.strip() else ""
+        self._ui(lambda: self._set_model(model, form["board"], version))
 
-    def _set_model(self, model: str, board: dict) -> None:
+    def _set_model(self, model: str, board: dict, version: str = "") -> None:
+        version_text = f"版本：{version}" if version else "版本：未读到"
         if not model:
-            self._show_link("型号：未读到", TONES["amber"][0], AMBER)
+            self._show_link(f"型号：未读到，{version_text}", TONES["amber"][0], AMBER)
             return
         hints = [str(item).lower() for item in board.get("model_hints") or []]
         if any(hint in model.lower() for hint in hints):
-            self._show_link(f"已连接，型号：{model}", LINK_BG, GREEN)
+            self._show_link(f"已连接，型号：{model}，{version_text}", LINK_BG, GREEN)
             return
-        self._show_link(f"型号：{model}（与所选板卡不一致，仍按所选配置查询）", TONES["amber"][0], AMBER)
+        self._show_link(f"型号：{model}，{version_text}（与所选板卡不一致，仍按所选配置查询）", TONES["amber"][0], AMBER)
 
     def _show_link(self, text: str, bg: str, fg: str) -> None:
         self.model_label.configure(text=text, bg=bg, fg=fg)
@@ -557,7 +566,7 @@ class DesktopApp:
             pass
 
     def _show_result(self, result, board: dict) -> None:
-        self._set_model(result.model, board)
+        self._set_model(result.model, board, result.version)
         for state in result.paths:
             if self.tree.exists(state.path_id):
                 self.tree.item(state.path_id, values=(state.status,), tags=(state.status,))
@@ -690,55 +699,106 @@ class DesktopApp:
         if chosen:
             self.ota.image_var.set(chosen)
 
+    def _ota_forms(self) -> list[dict] | None:
+        current = self._read_form()
+        if not current:
+            return None
+        targets = self.ota.targets()
+        if not targets:
+            return [current]
+        forms = []
+        for item in targets:
+            forms.append({
+                "board": current["board"],
+                "host": item["host"],
+                "port": item["port"],
+                "user": item["user"],
+                "password": current["password"],
+                "key_path": item["key_path"] or current["key_path"],
+            })
+        return forms
+
     def _push_ota(self) -> None:
-        form = self._read_form()
+        forms = self._ota_forms()
         local = self.ota.image_var.get().strip()
-        if not form:
+        if not forms:
             return
         if not local or not Path(local).is_file():
             messagebox.showinfo("编码卡视频节点", "请选择升级镜像")
             return
-        self._run(lambda: self._push_ota_task(form, Path(local)))
+        self._run(lambda: self._push_ota_task(forms, Path(local)))
 
-    def _push_ota_task(self, form: dict, local: Path) -> None:
-        self._ensure(form)
-        if self.cancel.is_set():
-            self._set_line("已停止")
-            return
-        self._set_line(f"正在把 {local.name} 推送到 /userdata/update.img …")
-        listing = push_update(self.session, local, self._set_line, self.cancel)
-        text = f"本机文件：{local}\n板上路径：/userdata/update.img\n\n{listing}"
+    def _push_ota_task(self, forms: list[dict], local: Path) -> None:
+        lines = [f"本机文件：{local}", "板上路径：/userdata/update.img", f"共 {len(forms)} 台", ""]
+        done = self._each_ota(forms, lines, lambda form, index: self._push_one(form, index, len(forms), local))
+        text = "\n".join(lines).rstrip() + "\n"
 
         def show() -> None:
             self.ota.show(text)
-            self.line_var.set("推送完成，板上已有 /userdata/update.img")
+            self.line_var.set(f"推送结束，成功 {done}/{len(forms)}")
 
         self._ui(show)
+
+    def _push_one(self, form: dict, index: int, total: int, local: Path) -> str:
+        def progress(text: str) -> None:
+            self._set_line(f"{index}/{total} {form['host']} {text}")
+
+        listing = push_update(self.session, local, progress, self.cancel)
+        return f"[{form['host']}] 推送完成\n{listing}"
 
     def _start_ota(self) -> None:
-        form = self._read_form()
-        if not form:
+        forms = self._ota_forms()
+        if not forms:
             return
+        preview = "\n".join(f"{item['user']}@{item['host']}:{item['port']}" for item in forms[:12])
+        if len(forms) > 12:
+            preview += f"\n……共 {len(forms)} 台"
         if not messagebox.askyesno(
             "升级",
-            f"将在 {form['host']} 上对 /userdata/update.img 执行 update ota。\n设备会开始升级，连接可能会断开。继续？",
+            f"将对下面 {len(forms)} 台设备执行 update ota。\n{preview}\n\n设备会开始升级，连接可能会断开。继续？",
         ):
             return
-        self._run(lambda: self._ota_task(form))
+        self._run(lambda: self._ota_task(forms))
 
-    def _ota_task(self, form: dict) -> None:
-        self._ensure(form)
-        if self.cancel.is_set():
-            self._set_line("已停止")
-            return
-        self._set_line("正在确认镜像并执行 update ota …")
-        text = run_ota(self.session, self.cancel)
+    def _ota_task(self, forms: list[dict]) -> None:
+        lines = [f"共 {len(forms)} 台，逐台执行 update ota", ""]
+        done = self._each_ota(forms, lines, lambda form, index: self._ota_one(form, index, len(forms)))
+        text = "\n".join(lines).rstrip() + "\n"
 
         def show() -> None:
             self.ota.show(text)
-            self.line_var.set("update ota 已下发")
+            self.line_var.set(f"升级结束，成功 {done}/{len(forms)}")
 
         self._ui(show)
+
+    def _ota_one(self, form: dict, index: int, total: int) -> str:
+        self._set_line(f"正在升级 {index}/{total} {form['host']} …")
+        return f"[{form['host']}] 升级已下发\n{run_ota(self.session, self.cancel).strip()}"
+
+    def _each_ota(self, forms: list[dict], lines: list[str], action) -> int:
+        done = 0
+        for index, form in enumerate(forms, 1):
+            if self.cancel.is_set():
+                lines.append("已停止")
+                break
+            self.session.close()
+            try:
+                self._ensure(form, read_model=False)
+                if self.cancel.is_set():
+                    lines.append("已停止")
+                    break
+                lines.append(action(form, index))
+                done += 1
+            except Exception as exc:
+                if self.cancel.is_set():
+                    lines.append("已停止")
+                    break
+                lines.append(f"[{form['host']}] 失败：{explain(exc)}")
+            lines.append("")
+            snapshot = "\n".join(lines)
+            self._ui(lambda text=snapshot: self.ota.show(text))
+        self.session.close()
+        return done
 
     def _grab_klog(self) -> None:
         form = self._read_form()
@@ -768,6 +828,43 @@ class DesktopApp:
         def show() -> None:
             self.klog.show(report, body, str(log_path))
             self.line_var.set(f"内核日志已分析，文件在 {log_path}")
+
+        self._ui(show)
+
+    def _grab_cardlog(self) -> None:
+        form = self._read_form()
+        if form:
+            self._run(lambda: self._cardlog_task(form))
+
+    def _cardlog_task(self, form: dict) -> None:
+        self._ensure(form)
+        if self.cancel.is_set():
+            self._set_line("已停止")
+            return
+        self._set_line("正在读取 /proc/uptime 和 /sys/fs/pstore …")
+        text, timed_out, cancelled = self.session.run_script(build_cardlog_script(), 30, self.cancel)
+        sections = parse_markers(text)
+        uptime = sections.get(("card", "uptime"))
+        listing = sections.get(("card", "list"))
+        files = sections.get(("card", "files"))
+        uptime_text = uptime.text if uptime else ""
+        list_text = listing.text if listing else ""
+        files_text = files.text if files else ""
+        report = analyze_cardlog(uptime_text, list_text, files_text)
+        raw = raw_cardlog(uptime_text, list_text, files_text)
+        if cancelled:
+            report = "已停止，下面是已返回的部分。\n" + report
+        elif timed_out:
+            report = "读取超时，下面是已返回的部分。\n" + report
+        if self.report_dir is None:
+            self.report_dir = new_report_dir(form["host"])
+        log_path = self.report_dir / "pstore.txt"
+        log_path.write_text(raw, encoding="utf-8")
+        (self.report_dir / "cardlog.txt").write_text(report, encoding="utf-8")
+
+        def show() -> None:
+            self.cardlog.show(report, raw, str(log_path))
+            self.line_var.set(f"编码卡日志已读取，文件在 {log_path}")
 
         self._ui(show)
 

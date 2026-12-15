@@ -26,6 +26,7 @@ def write_report(folder: Path, board: dict, host: str, result: ProbeResult, imag
         f"地址：{host}",
         f"板卡：{board.get('title') or board.get('id')}",
         f"型号：{result.model or '未读到'}",
+        f"版本：{result.version or '未读到'}",
         f"时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         "",
     ]

@@ -52,6 +52,7 @@ def install_frozen_excepthook() -> None:
 
 
 def check() -> int:
+    from analyze.cardlog import build_cardlog_script, cardlog_forbidden, self_check_cardlog
     from analyze.clip import self_check_avi
     from analyze.grab import build_grab_script, choose_size, grab_forbidden, script_forbidden, self_check_convert
     from analyze.klog import build_klog_script, klog_forbidden, self_check_klog
@@ -83,6 +84,11 @@ def check() -> int:
     self_check_convert()
     self_check_avi()
     self_check_klog()
+    self_check_cardlog()
+    bad = cardlog_forbidden(build_cardlog_script())
+    if bad or "/sys/fs/pstore" not in build_cardlog_script():
+        print(f"编码卡日志脚本不正确：{bad}", file=sys.stderr)
+        return 1
     self_check_ota()
     bad = klog_forbidden(build_klog_script())
     if bad or "dmesg" not in build_klog_script():
