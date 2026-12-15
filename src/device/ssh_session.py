@@ -12,6 +12,7 @@ import time
 import paramiko
 
 SAFE_REMOTE = re.compile(r"^/tmp/vcheck_[a-z0-9_]+\.(raw|png)$")
+CONNECT_TIMEOUT = 30
 
 
 class SshError(Exception):
@@ -95,7 +96,7 @@ class SshSession:
     def connect(self, host: str, port: int, user: str, password: str, key_path: str, known: str, ask_accept) -> str:
         """确认指纹后再登录。ask_accept(fingerprint) 在第一次见到该指纹时调用。"""
         self.close()
-        key, fingerprint = _peek_key(host, port, 8)
+        key, fingerprint = _peek_key(host, port, CONNECT_TIMEOUT)
         if known and known != fingerprint:
             raise FingerprintMismatch(known, fingerprint)
         if not known and not ask_accept(fingerprint):
@@ -111,9 +112,9 @@ class SshSession:
                 username=user,
                 password=None if pkey else password,
                 pkey=pkey,
-                timeout=8,
-                banner_timeout=8,
-                auth_timeout=8,
+                timeout=CONNECT_TIMEOUT,
+                banner_timeout=CONNECT_TIMEOUT,
+                auth_timeout=CONNECT_TIMEOUT,
                 look_for_keys=False,
                 allow_agent=False,
             )

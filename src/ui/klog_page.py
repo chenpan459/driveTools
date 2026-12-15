@@ -39,18 +39,18 @@ class KlogPage:
         left_outer, left = app.kit.card(body)
         left_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         app.kit.heading(left, "分析结果")
-        self.detail = app._text_panel(left, 18)
-        self.detail.pack(fill="both", expand=True, pady=(10, 0))
+        self.detail = app._log_panel(left)
         right_outer, right = app.kit.card(body)
         right_outer.grid(row=0, column=1, sticky="nsew")
         app.kit.heading(right, "原始日志")
-        self.raw = app._text_panel(right, 18)
-        self.raw.pack(fill="both", expand=True, pady=(10, 0))
+        self.raw = app._log_panel(right)
 
     def show(self, text: str, raw: str, log_path: str) -> None:
         self.log_path = log_path
         self.app._set_text(self.detail, text)
         self.app._set_text(self.raw, raw)
+        self.detail.see("1.0")
+        self.raw.see("1.0")
 
     def open_log(self) -> None:
         from tkinter import messagebox

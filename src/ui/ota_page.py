@@ -17,7 +17,7 @@ class OtaPage:
         notebook.add(self.frame, text="升级包", **options)
         self.buttons: list[tk.Button] = []
         self.image_var = tk.StringVar()
-        self.host_var = tk.StringVar(value=app.host_var.get() or "172.21.60.235")
+        self.host_var = tk.StringVar(value=app.host_var.get() or "172.21.61.168")
         self.port_var = tk.StringVar(value=app.port_var.get() or "22")
         self.user_var = tk.StringVar(value=app.user_var.get() or "root")
         self.targets_data: list[dict] = []

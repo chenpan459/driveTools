@@ -83,7 +83,7 @@ class DesktopApp:
         self.root.rowconfigure(2, weight=1)
 
         self.board_var = tk.StringVar(value=self.boards[0]["title"])
-        self.host_var = tk.StringVar(value="172.21.60.235")
+        self.host_var = tk.StringVar(value="172.21.61.168")
         self.port_var = tk.StringVar(value="22")
         self.user_var = tk.StringVar(value="root")
         self.password_var = tk.StringVar(value="bymt2023")
@@ -223,6 +223,16 @@ class DesktopApp:
             highlightthickness=1, highlightbackground=LINE, highlightcolor=LINE,
         )
         self.kit.selectable(widget)
+        return widget
+
+    def _log_panel(self, parent) -> tk.Text:
+        holder = tk.Frame(parent, bg=SOFT)
+        holder.pack(fill="both", expand=True, pady=(10, 0))
+        widget = self._text_panel(holder, 18)
+        bar = ttk.Scrollbar(holder, orient="vertical", command=widget.yview)
+        widget.configure(yscrollcommand=bar.set)
+        widget.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
         return widget
 
     def _set_text(self, widget: tk.Text, value: str) -> None:
