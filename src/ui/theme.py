@@ -7,27 +7,32 @@ from pathlib import Path
 
 VERSION = "1.0.0"
 
-BG = "#eef1f5"
-PANEL = "#ffffff"
-PANEL2 = "#f4f7fb"
-LINE = "#d5dee8"
-TEXT = "#172033"
-MUTED = "#5c6b7c"
-GREEN = "#0b6a3c"
-AMBER = "#8a5600"
-RED = "#b42318"
-BLUE = "#1d4f91"
-SOFT = "#f7f9fb"
-PREVIEW_BG = "#f3faf6"
-LINK_BG = "#e7f6ee"
+BG = "#f3efe7"
+PANEL = "#fffdf8"
+PANEL2 = "#efe8dc"
+LINE = "#e0d6c8"
+TEXT = "#2a241c"
+MUTED = "#6f6558"
+GREEN = "#1f6b45"
+AMBER = "#9a5b12"
+RED = "#a33b2b"
+BLUE = "#3f5f86"
+INK = "#241f1a"
+INK_TEXT = "#f6f1e8"
+INK_MUTED = "#cbbfae"
+ACCENT = "#c46b2c"
+SOFT = "#faf7f2"
+PREVIEW_BG = "#f6f1e6"
+LINK_BG = "#e7f3ea"
+SELECT = "#f3e2d0"
 TONES = {
-    "plain": (PANEL, TEXT, "#f2f5f8"),
-    "slate": ("#f4f7fb", TEXT, "#e7edf3"),
-    "blue": ("#e8f1fb", BLUE, "#d5e6f8"),
-    "teal": ("#e7f6f3", "#0f6b62", "#d3eeea"),
-    "green": ("#e8f6ee", GREEN, "#d3f0e1"),
-    "amber": ("#fff6e8", AMBER, "#ffe8c7"),
-    "red": ("#fdeeee", RED, "#f8d6d2"),
+    "plain": (PANEL, TEXT, "#f6f1e8"),
+    "slate": ("#f6f1e8", TEXT, "#ebe3d6"),
+    "blue": ("#f8efe4", ACCENT, "#f0e0cc"),
+    "teal": ("#e8f3ef", "#1d6b5c", "#d5ebe4"),
+    "green": ("#e8f4ec", GREEN, "#d4eadc"),
+    "amber": ("#fbf3e6", AMBER, "#f3e4c8"),
+    "red": ("#fbeeee", RED, "#f4d8d4"),
 }
 
 

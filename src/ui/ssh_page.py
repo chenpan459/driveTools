@@ -8,7 +8,7 @@ from tkinter import messagebox, ttk
 
 from device.shell import ShellSession, shell_pieces
 from device.ssh_session import explain
-from ui.theme import BG, LINE, MUTED, PANEL
+from ui.theme import ACCENT, BG, LINE, MUTED, PANEL
 
 
 def shell_key(keysym: str, char: str) -> str | None:
@@ -60,7 +60,7 @@ class SshPage:
         self._build()
 
     def _build(self) -> None:
-        outer, bar = self.app.kit.card(self.frame, "#1d4f91", (12, 10))
+        outer, bar = self.app.kit.card(self.frame, ACCENT, (12, 10))
         outer.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 6))
         self.connect_btn = self.app.kit.button(bar, "登录", self.connect, "link", "green")
         self.disconnect_btn = self.app.kit.button(bar, "断开", self.disconnect, "unlink", "red")

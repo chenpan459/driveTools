@@ -27,16 +27,20 @@ from ui.ota_page import OtaPage
 from ui.ssh_page import SshPage
 from ui.status_page import StatusPage
 from ui.theme import (
+    ACCENT,
     AMBER,
     BG,
-    BLUE,
     GREEN,
+    INK,
+    INK_MUTED,
+    INK_TEXT,
     LINE,
     LINK_BG,
     MUTED,
     PANEL,
     PANEL2,
     PREVIEW_BG,
+    SELECT,
     SOFT,
     TEXT,
     TONES,
@@ -87,15 +91,14 @@ class DesktopApp:
         self.saved_var = tk.StringVar()
         self.line_var = tk.StringVar(value="查询只读。抓图会打开视频节点并设置采集格式。")
 
-        header = tk.Frame(self.root, bg=PANEL)
+        header = tk.Frame(self.root, bg=INK)
         header.grid(row=0, column=0, sticky="ew")
-        tk.Frame(header, bg=LINE, height=1).pack(side="bottom", fill="x")
-        tk.Frame(header, bg=BLUE, width=4).pack(side="left", fill="y")
-        bar = tk.Frame(header, bg=PANEL, padx=16, pady=12)
+        tk.Frame(header, bg=ACCENT, height=3).pack(side="bottom", fill="x")
+        bar = tk.Frame(header, bg=INK, padx=16, pady=12)
         bar.pack(side="left", fill="x", expand=True)
-        tk.Label(bar, text="编码卡视频节点", bg=PANEL, fg=TEXT, font=(self.ui_font[0], 15, "bold")).pack(side="left")
-        tk.Label(bar, text=f"v{VERSION}", bg=PANEL, fg=MUTED).pack(side="left", padx=(8, 0))
-        self.status_label = tk.Label(bar, textvariable=self.line_var, bg=PANEL, fg=MUTED, font=self.ui_font, anchor="w")
+        tk.Label(bar, text="编码卡视频节点", bg=INK, fg=INK_TEXT, font=(self.ui_font[0], 15, "bold")).pack(side="left")
+        tk.Label(bar, text=f"v{VERSION}", bg=INK, fg=INK_MUTED).pack(side="left", padx=(8, 0))
+        self.status_label = tk.Label(bar, textvariable=self.line_var, bg=INK, fg=INK_MUTED, font=self.ui_font, anchor="w")
         self.status_label.pack(side="left", fill="x", expand=True, padx=16)
 
         device = tk.Frame(self.root, bg=PANEL)
@@ -165,7 +168,7 @@ class DesktopApp:
             "Treeview.Heading", background=PANEL2, foreground=MUTED, relief="flat",
             font=(self.ui_font[0], self.ui_font[1], "bold"),
         )
-        style.map("Treeview", background=[("selected", "#e4eef8")], foreground=[("selected", TEXT)])
+        style.map("Treeview", background=[("selected", SELECT)], foreground=[("selected", TEXT)])
         style.configure(
             "TCombobox", fieldbackground=PANEL, background=PANEL, foreground=TEXT,
             arrowcolor=MUTED, padding=(6, 4), bordercolor=LINE,
@@ -174,26 +177,26 @@ class DesktopApp:
             "TCombobox",
             fieldbackground=[("readonly", PANEL)],
             foreground=[("readonly", TEXT)],
-            selectbackground=[("readonly", "#e4eef8")],
+            selectbackground=[("readonly", SELECT)],
             selectforeground=[("readonly", TEXT)],
         )
-        style.configure("Vertical.TScrollbar", background="#c5d0dc", troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
-        style.configure("Horizontal.TScrollbar", background="#c5d0dc", troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
+        style.configure("Vertical.TScrollbar", background=LINE, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
+        style.configure("Horizontal.TScrollbar", background=LINE, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
         style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(16, 10, 16, 0))
         style.configure(
-            "TNotebook.Tab", background=PANEL, foreground=TEXT, padding=(14, 6, 14, 6),
+            "TNotebook.Tab", background=PANEL2, foreground=MUTED, padding=(14, 6, 14, 6),
             font=self.ui_font, borderwidth=1, relief="flat",
         )
         same = (14, 6, 14, 6)
         style.map(
             "TNotebook.Tab",
-            background=[("selected", "#d5dbe2"), ("!selected", PANEL)],
-            foreground=[("selected", TEXT), ("!selected", TEXT)],
+            background=[("selected", PANEL), ("!selected", PANEL2)],
+            foreground=[("selected", ACCENT), ("!selected", MUTED)],
             padding=[("selected", same), ("!selected", same)],
             expand=[("selected", (0, 0, 0, 0)), ("!selected", (0, 0, 0, 0))],
-            lightcolor=[("selected", "#d5dbe2"), ("!selected", PANEL)],
-            darkcolor=[("selected", "#d5dbe2"), ("!selected", PANEL)],
-            bordercolor=[("selected", LINE), ("!selected", LINE)],
+            lightcolor=[("selected", PANEL), ("!selected", PANEL2)],
+            darkcolor=[("selected", PANEL), ("!selected", PANEL2)],
+            bordercolor=[("selected", ACCENT), ("!selected", LINE)],
         )
         style.layout(
             "TNotebook.Tab",

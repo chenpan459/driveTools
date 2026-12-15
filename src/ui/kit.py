@@ -5,7 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from ui.theme import BLUE, LINE, MUTED, PANEL, TEXT, TONES, asset_path
+from ui.theme import ACCENT, LINE, MUTED, PANEL, TEXT, TONES, asset_path
 
 
 class UiKit:
@@ -34,8 +34,8 @@ class UiKit:
         return tk.Button(
             parent, text=text, command=command, bg=bg, fg=fg, font=self.ui_font,
             activebackground=active, activeforeground=fg, relief="flat", bd=0, padx=12, pady=6,
-            highlightthickness=1, highlightbackground=LINE, highlightcolor=LINE, cursor="hand2",
-            disabledforeground="#8a97a6", **options,
+            highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT, cursor="hand2",
+            disabledforeground="#a3988c", **options,
         )
 
     def card(self, parent, accent: str = "", pad: tuple[int, int] = (16, 14)) -> tuple[tk.Frame, tk.Frame]:
@@ -67,7 +67,7 @@ class UiKit:
     ) -> tk.Entry:
         options: dict = {
             "textvariable": variable, "bg": bg, "fg": fg, "insertbackground": TEXT,
-            "relief": "flat", "highlightthickness": 1, "highlightbackground": LINE, "highlightcolor": BLUE,
+            "relief": "flat", "highlightthickness": 1, "highlightbackground": LINE, "highlightcolor": ACCENT,
         }
         if width is not None:
             options["width"] = width
