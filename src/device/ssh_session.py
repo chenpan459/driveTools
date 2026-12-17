@@ -12,7 +12,8 @@ import time
 import paramiko
 
 SAFE_REMOTE = re.compile(r"^/tmp/vcheck_[a-z0-9_]+\.(raw|png)$")
-CONNECT_TIMEOUT = 30
+CONNECT_TIMEOUT = 60
+KEEPALIVE_SECONDS = 15
 
 
 class SshError(Exception):
@@ -39,7 +40,7 @@ def explain(exc: Exception) -> str:
     if isinstance(exc, paramiko.BadHostKeyException):
         return "主机指纹不一致，已停止"
     if isinstance(exc, (socket.timeout, TimeoutError)):
-        return "连接超时"
+        return f"连接超时（{CONNECT_TIMEOUT} 秒）"
     if isinstance(exc, ConnectionRefusedError):
         return "连接被拒绝"
     if isinstance(exc, socket.gaierror):
@@ -118,9 +119,15 @@ class SshSession:
                 look_for_keys=False,
                 allow_agent=False,
             )
+        except (socket.timeout, TimeoutError) as exc:
+            client.close()
+            raise SshError(f"{host} 登录超时：{CONNECT_TIMEOUT} 秒内没有完成认证") from exc
         except Exception:
             client.close()
             raise
+        transport = client.get_transport()
+        if transport is not None:
+            transport.set_keepalive(KEEPALIVE_SECONDS)
         self.client = client
         self.fingerprint = fingerprint
         self.host = host
@@ -212,12 +219,24 @@ class SshSession:
 
 
 def _peek_key(host: str, port: int, timeout: float):
-    sock = socket.create_connection((host, port), timeout)
+    try:
+        sock = socket.create_connection((host, port), timeout)
+    except (socket.timeout, TimeoutError) as exc:
+        raise SshError(
+            f"连接 {host}:{port} 超时：{int(timeout)} 秒内没有响应。"
+            "请确认地址正确、设备已开机，并且本机能 ping 通。"
+        ) from exc
+    except ConnectionRefusedError as exc:
+        raise SshError(f"{host}:{port} 拒绝连接，设备上的 SSH 服务可能没有启动") from exc
+    except OSError as exc:
+        raise SshError(f"连不到 {host}:{port}：{exc.strerror or exc}") from exc
     transport = paramiko.Transport(sock)
     try:
         transport.banner_timeout = timeout
         transport.start_client(timeout=timeout)
         key = transport.get_remote_server_key()
         return key, key_fingerprint(key)
+    except (paramiko.SSHException, EOFError, OSError) as exc:
+        raise SshError(f"{host}:{port} 端口已连通，但 {int(timeout)} 秒内没有完成 SSH 握手，设备可能正忙或网络卡顿") from exc
     finally:
         transport.close()

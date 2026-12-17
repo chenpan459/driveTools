@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -17,8 +18,8 @@ from analyze.probe import build_model_script, build_status_script, judge, parse_
 from analyze.profiles import app_dir
 from analyze.report import detail_text, new_report_dir, write_report
 from device.hosts import find_host, load_hosts, save_hosts
-from device.ota import push_update, run_ota
-from device.ssh_session import SshSession, explain
+from device.ota import PUSH_RETRIES, PushStalled, push_update, remote_size, run_ota, verify_update
+from device.ssh_session import SshError, SshSession, explain
 from ui.kit import UiKit
 from ui.cardlog_page import CardLogPage
 from ui.klog_page import KlogPage
@@ -196,6 +197,10 @@ class DesktopApp:
         )
         style.configure("Vertical.TScrollbar", background=LINE, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
         style.configure("Horizontal.TScrollbar", background=LINE, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
+        style.configure(
+            "Horizontal.TProgressbar", background=ACCENT, troughcolor=PANEL2, bordercolor=LINE,
+            lightcolor=ACCENT, darkcolor=ACCENT, thickness=12,
+        )
         style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(16, 10, 16, 0))
         style.configure(
             "TNotebook.Tab", background=PANEL2, foreground=MUTED, padding=(14, 6, 14, 6),
@@ -727,22 +732,30 @@ class DesktopApp:
             self.ota.image_var.set(chosen)
 
     def _ota_forms(self) -> list[dict] | None:
-        current = self._read_form()
+        targets = self.ota.targets()
+        current = self._read_form(require_secret=not targets)
         if not current:
             return None
-        targets = self.ota.targets()
         if not targets:
             return [current]
         forms = []
+        missing = []
         for item in targets:
+            password = item["password"] or current["password"]
+            key_path = item["key_path"] or current["key_path"]
+            if not password and not key_path:
+                missing.append(item["host"])
             forms.append({
                 "board": current["board"],
                 "host": item["host"],
                 "port": item["port"],
                 "user": item["user"],
-                "password": current["password"],
-                "key_path": item["key_path"] or current["key_path"],
+                "password": password,
+                "key_path": key_path,
             })
+        if missing:
+            messagebox.showerror("编码卡视频节点", "下面设备没有密码，也没有密钥：\n" + "\n".join(missing))
+            return None
         return forms
 
     def _push_ota(self) -> None:
@@ -767,11 +780,33 @@ class DesktopApp:
         self._ui(show)
 
     def _push_one(self, form: dict, index: int, total: int, local: Path) -> str:
-        def progress(text: str) -> None:
-            self._set_line(f"{index}/{total} {form['host']} {text}")
+        host = form["host"]
 
-        listing = push_update(self.session, local, progress, self.cancel)
-        return f"[{form['host']}] 推送完成\n{listing}"
+        def progress(text: str, percent: int) -> None:
+            self._set_line(f"{index}/{total} {host} {text}")
+            self._ui(lambda: self.ota.set_current(f"{host} 推送 {percent}%", percent))
+
+        notes = []
+        offset = 0
+        for attempt in range(PUSH_RETRIES + 1):
+            try:
+                push_update(self.session, local, progress, self.cancel, offset)
+                break
+            except PushStalled as exc:
+                if self.cancel.is_set() or attempt == PUSH_RETRIES:
+                    raise SshError(f"{exc}，已重试 {attempt} 次仍未完成") from exc
+                notes.append(f"{exc}，第 {attempt + 1} 次重连续传")
+                self._set_line(f"{index}/{total} {host} {exc}，正在重连续传…")
+                self._ui(lambda: self.ota.set_current(f"{host} 网络卡住，正在重连续传", None))
+                self.session.close()
+                time.sleep(3)
+                self._ensure(form, read_model=False)
+                offset = min(remote_size(self.session), exc.done)
+        self._set_line(f"{index}/{total} {host} 推送完成，正在校验 md5 …")
+        self._ui(lambda: self.ota.set_current(f"{host} 正在校验 md5", None))
+        checked = verify_update(self.session, local, self.cancel)
+        head = "\n".join(notes)
+        return f"[{host}] 推送完成\n" + (head + "\n" if head else "") + checked
 
     def _start_ota(self) -> None:
         forms = self._ota_forms()
@@ -800,31 +835,56 @@ class DesktopApp:
 
     def _ota_one(self, form: dict, index: int, total: int) -> str:
         self._set_line(f"正在升级 {index}/{total} {form['host']} …")
+        self._ui(lambda: self.ota.set_current(f"{form['host']} 正在执行 update ota，等待板上返回", None))
         return f"[{form['host']}] 升级已下发\n{run_ota(self.session, self.cancel).strip()}"
 
     def _each_ota(self, forms: list[dict], lines: list[str], action) -> int:
+        total = len(forms)
         done = 0
+        finished = 0
+        stopped = False
+        start = "\n".join(lines)
+        self._ui(lambda: (self.ota.show(start), self.ota.set_total(f"0/{total}", 0, total)))
         for index, form in enumerate(forms, 1):
             if self.cancel.is_set():
-                lines.append("已停止")
+                stopped = True
                 break
+            host = form["host"]
+            self._ui(lambda h=host, i=index: (
+                self.ota.set_total(f"第 {i}/{total} 台 {h}", i - 1, total),
+                self.ota.set_current(f"{h} 正在连接", None),
+            ))
             self.session.close()
+            ok = False
             try:
                 self._ensure(form, read_model=False)
                 if self.cancel.is_set():
-                    lines.append("已停止")
+                    stopped = True
                     break
                 lines.append(action(form, index))
                 done += 1
+                ok = True
             except Exception as exc:
                 if self.cancel.is_set():
-                    lines.append("已停止")
+                    stopped = True
                     break
-                lines.append(f"[{form['host']}] 失败：{explain(exc)}")
+                lines.append(f"[{host}] 失败：{explain(exc)}")
+            finished += 1
             lines.append("")
             snapshot = "\n".join(lines)
-            self._ui(lambda text=snapshot: self.ota.show(text))
+            result = f"{host} 完成" if ok else f"{host} 失败"
+            self._ui(lambda text=snapshot, r=result, good=ok: (
+                self.ota.show(text),
+                self.ota.set_current(r, 100 if good else 0),
+            ))
         self.session.close()
+        if stopped:
+            lines.append("已停止")
+        summary = f"{'已停止' if stopped else '结束'}，成功 {done}/{total}"
+        self._ui(lambda: (
+            self.ota.set_total(summary, finished, total),
+            self.ota.set_current("已停止" if stopped else "结束", 0 if stopped else 100),
+        ))
         return done
 
     def _grab_klog(self) -> None:

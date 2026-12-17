@@ -20,6 +20,7 @@ class OtaPage:
         self.host_var = tk.StringVar(value=app.host_var.get() or "172.21.61.168")
         self.port_var = tk.StringVar(value=app.port_var.get() or "22")
         self.user_var = tk.StringVar(value=app.user_var.get() or "root")
+        self.password_var = tk.StringVar(value=app.password_var.get())
         self.targets_data: list[dict] = []
         self._build()
 
@@ -39,7 +40,7 @@ class OtaPage:
         note.pack(fill="x", padx=16, pady=(8, 0))
         app.kit.caption(
             note,
-            "添加多台后按列表逐台执行。列表为空时只处理上方地址这一台。密码和密钥用上方输入，不写入列表。镜像传到 /userdata/update.img 后再执行 update ota。",
+            "添加多台后按列表逐台执行。列表为空时只处理上方地址这一台。每台可填自己的密码，留空沿用上方密码。列表只在本次打开时有效，不写入主机簿。镜像传到 /userdata/update.img 后再执行 update ota。",
             BG,
         )
 
@@ -59,6 +60,9 @@ class OtaPage:
         row2.pack(fill="x", pady=(8, 0))
         app.kit.field(row2, "端口", self.port_var, 6)
         app.kit.field(row2, "用户", self.user_var, 10)
+        row3 = tk.Frame(left, bg=PANEL)
+        row3.pack(fill="x", pady=(8, 0))
+        app.kit.field(row3, "密码", self.password_var, 18)
         actions = tk.Frame(left, bg=PANEL)
         actions.pack(fill="x", pady=(8, 0))
         add = app.kit.button(actions, "添加", self.add_current, "pin", "slate")
@@ -66,20 +70,32 @@ class OtaPage:
         add.pack(side="left", padx=(0, 6))
         remove.pack(side="left")
         self.buttons.extend((add, remove))
-        self.tree = ttk.Treeview(left, columns=("port", "user"), show="tree headings", selectmode="extended")
+        self.tree = ttk.Treeview(left, columns=("port", "user", "password"), show="tree headings", selectmode="extended")
         self.tree.heading("#0", text="地址")
         self.tree.heading("port", text="端口")
         self.tree.heading("user", text="用户")
-        self.tree.column("#0", width=140, stretch=True)
-        self.tree.column("port", width=60, anchor="center", stretch=False)
-        self.tree.column("user", width=80, anchor="center", stretch=False)
+        self.tree.heading("password", text="密码")
+        self.tree.column("#0", width=130, stretch=True)
+        self.tree.column("port", width=56, anchor="center", stretch=False)
+        self.tree.column("user", width=70, anchor="center", stretch=False)
+        self.tree.column("password", width=100, anchor="center", stretch=False)
         self.tree.pack(fill="both", expand=True, pady=(10, 0))
+        self.tree.bind("<<TreeviewSelect>>", lambda _event: self._load_selected())
 
         right_outer, right = app.kit.card(body)
         right_outer.grid(row=0, column=1, sticky="nsew")
         app.kit.heading(right, "推送和升级")
-        self.detail = app._text_panel(right, 16)
-        self.detail.pack(fill="both", expand=True, pady=(10, 0))
+        self.current_text = tk.StringVar(value="当前设备：未开始")
+        self.total_text = tk.StringVar(value="全部设备：未开始")
+        for label_var, attr in ((self.current_text, "current_bar"), (self.total_text, "total_bar")):
+            row = tk.Frame(right, bg=PANEL)
+            row.pack(fill="x", pady=(10, 0))
+            tk.Label(row, textvariable=label_var, bg=PANEL, fg=MUTED, anchor="w").pack(fill="x")
+            bar = ttk.Progressbar(row, orient="horizontal", mode="determinate", maximum=100)
+            bar.pack(fill="x", pady=(4, 0))
+            setattr(self, attr, bar)
+        self.detail = app._text_panel(right, 14)
+        self.detail.pack(fill="both", expand=True, pady=(12, 0))
 
     def add_current(self) -> None:
         host = self.host_var.get().strip()
@@ -96,15 +112,29 @@ class OtaPage:
             messagebox.showerror("编码卡视频节点", "端口超出范围")
             return
         key_path = self.app.key_var.get().strip()
+        password = self.password_var.get()
         iid = f"{host}:{port}"
-        item = {"host": host, "port": port, "user": user, "key_path": key_path}
+        item = {"host": host, "port": port, "user": user, "password": password, "key_path": key_path}
+        values = (port, user, password or "沿用上方")
         for index, old in enumerate(self.targets_data):
             if old["host"] == host and old["port"] == port:
                 self.targets_data[index] = item
-                self.tree.item(iid, text=host, values=(port, user))
+                self.tree.item(iid, text=host, values=values)
                 return
         self.targets_data.append(item)
-        self.tree.insert("", "end", iid=iid, text=host, values=(port, user))
+        self.tree.insert("", "end", iid=iid, text=host, values=values)
+
+    def _load_selected(self) -> None:
+        chosen = self.tree.selection()
+        if len(chosen) != 1:
+            return
+        for item in self.targets_data:
+            if f"{item['host']}:{item['port']}" == chosen[0]:
+                self.host_var.set(item["host"])
+                self.port_var.set(str(item["port"]))
+                self.user_var.set(item["user"])
+                self.password_var.set(item["password"])
+                return
 
     def remove_selected(self) -> None:
         chosen = list(self.tree.selection())
@@ -125,3 +155,22 @@ class OtaPage:
 
     def show(self, text: str) -> None:
         self.app._set_text(self.detail, text)
+        self.detail.see("end")
+
+    def set_current(self, text: str, percent: int | None) -> None:
+        """percent 为 None 时进度条来回走，表示在等板上返回。"""
+        self.current_text.set(f"当前设备：{text}")
+        bar = self.current_bar
+        if percent is None:
+            if str(bar.cget("mode")) != "indeterminate":
+                bar.configure(mode="indeterminate")
+                bar.start(15)
+            return
+        if str(bar.cget("mode")) != "determinate":
+            bar.stop()
+            bar.configure(mode="determinate")
+        bar["value"] = max(0, min(100, percent))
+
+    def set_total(self, text: str, done: int, total: int) -> None:
+        self.total_text.set(f"全部设备：{text}")
+        self.total_bar["value"] = done * 100 // total if total else 0
