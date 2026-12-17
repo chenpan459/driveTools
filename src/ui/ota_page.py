@@ -39,13 +39,13 @@ class OtaPage:
         push.pack(side="left", padx=(0, 6))
         upgrade.pack(side="left", padx=(0, 14))
         self.buttons.extend((push, upgrade))
-        app.kit.field(bar, "卡住判定(秒)", self.stall_var, 5, BG)
+        app.kit.field(bar, "无响应等待(秒)", self.stall_var, 5, BG)
         app.kit.field(bar, "重连次数", self.retry_var, 4, BG)
         note = tk.Frame(self.frame, bg=BG)
         note.pack(fill="x", padx=16, pady=(8, 0))
         app.kit.caption(
             note,
-            "添加多台后按列表逐台执行。列表为空时只处理上方地址这一台。每台可填自己的密码，留空沿用上方密码。列表只在本次打开时有效，不写入主机簿。镜像传到 /userdata/update.img 后再执行 update ota。",
+            "添加多台后按列表逐台执行。列表为空时只处理上方地址这一台。每台可填自己的密码，留空沿用上方密码。列表只在本次打开时有效，不写入主机簿。推送并校验通过后自动执行 update ota；镜像已经在板上时，可以直接点升级。",
             BG,
         )
 
@@ -160,10 +160,10 @@ class OtaPage:
             stall = int(self.stall_var.get().strip())
             retries = int(self.retry_var.get().strip())
         except ValueError:
-            messagebox.showerror("编码卡视频节点", "卡住判定和重连次数应为数字")
+            messagebox.showerror("编码卡视频节点", "无响应等待和重连次数应为数字")
             return None
-        if not 10 <= stall <= 600:
-            messagebox.showerror("编码卡视频节点", "卡住判定应在 10 到 600 秒之间")
+        if not 30 <= stall <= 1800:
+            messagebox.showerror("编码卡视频节点", "无响应等待应在 30 到 1800 秒之间")
             return None
         if not 0 <= retries <= 50:
             messagebox.showerror("编码卡视频节点", "重连次数应在 0 到 50 之间")

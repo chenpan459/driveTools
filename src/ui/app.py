@@ -780,13 +780,21 @@ class DesktopApp:
         weak = self.ota.weak_settings()
         if weak is None:
             return
+        preview = "\n".join(f"{item['user']}@{item['host']}:{item['port']}" for item in forms[:12])
+        if len(forms) > 12:
+            preview += f"\n……共 {len(forms)} 台"
+        if not messagebox.askyesno(
+            "推送并升级",
+            f"镜像推送并校验通过后，会自动对下面 {len(forms)} 台设备执行 update ota。\n{preview}\n\n设备会开始升级，连接可能会断开。继续？",
+        ):
+            return
         self._run(lambda: self._push_ota_task(forms, Path(local), *weak))
 
     def _push_ota_task(self, forms: list[dict], local: Path, stall: int, retries: int) -> None:
         lines = [
             f"本机文件：{local}（{human(local.stat().st_size)}）",
             "板上路径：/userdata/update.img",
-            f"共 {len(forms)} 台；{stall} 秒无进展判为卡住，最多重连续传 {retries} 次",
+            f"共 {len(forms)} 台；推送并校验通过后自动执行 update ota。一次传 32KB，连续 {stall} 秒无回应才重连，最多 {retries} 次",
             "",
         ]
         done = self._each_ota(
@@ -796,7 +804,7 @@ class DesktopApp:
 
         def show() -> None:
             self.ota.show(text)
-            self.line_var.set(f"推送结束，成功 {done}/{len(forms)}")
+            self.line_var.set(f"推送并升级结束，成功 {done}/{len(forms)}")
 
         self._ui(show)
 
@@ -830,8 +838,12 @@ class DesktopApp:
                 note(f"{str(exc).splitlines()[0]}，从头重新推送一次")
                 offset = 0
         cost = int(time.monotonic() - started)
-        note(f"推送完成，用时 {cost // 60} 分 {cost % 60} 秒")
-        return f"[{host}] 推送完成\n" + "\n".join(notes) + "\n" + checked
+        note(f"推送完成，用时 {cost // 60} 分 {cost % 60} 秒，开始升级")
+        self._set_line(f"正在升级 {index}/{total} {host} …")
+        self._ui(lambda: self.ota.set_current(f"{host} 正在执行 update ota，等待板上返回", None))
+        upgraded = run_ota(self.session, self.cancel).strip()
+        note("升级命令已下发")
+        return f"[{host}] 推送并升级完成\n" + "\n".join(notes) + "\n" + checked + "\n" + upgraded
 
     def _transfer(self, form: dict, local: Path, stall: int, retries: int, offset: int, progress, note) -> None:
         """推送一台。网络卡住或断开时退避、重连，再从板上已有的字节续传。"""

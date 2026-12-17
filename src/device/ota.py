@@ -1,10 +1,8 @@
 """把本机镜像推到板子的 /userdata/update.img，确认后再执行 update ota。
 
-弱网下的传输：
-- 按窗口发送，每 WINDOW_BYTES 等板子确认一次，进度和续传点都以板子已确认的字节为准。
-- 一段时间没有任何进展就直接关掉底层 socket。只关 SFTP 通道不行：通道关闭要发消息，
-  发送缓冲满时这条消息同样发不出去，会一起卡住。
-- 断开后由调用方重连，从板上已有的字节数续传，最后比对 md5。
+弱网下按 scp 的方式传：每次只发 32KB，等板子确认后再发下一块。
+编码卡写闪存时会停很久不回包，这段时间保持连接，不把“慢”当成“断了”。
+只有连续 STALL 秒完全没有回应，才断开并从已确认的位置续传。
 """
 
 from __future__ import annotations
@@ -23,12 +21,11 @@ LIST_SCRIPT = "ls -lh /userdata/update.img; echo EXIT:$?\n"
 MD5_SCRIPT = "md5sum /userdata/update.img 2>&1\n"
 DF_SCRIPT = "df -k /userdata 2>&1\n"
 OTA_SCRIPT = "update ota\n"
-STALL_DEFAULT = 45
+STALL_DEFAULT = 300
 RETRY_DEFAULT = 10
 BACKOFF = (3, 5, 10, 20, 30)
 CHUNK = 32768
-WINDOW_BYTES = 1024 * 1024
-IDLE_NOTICE = 5
+IDLE_NOTICE = 30
 MD5_TIMEOUT = 180
 
 
@@ -89,6 +86,8 @@ def push_update(session, local: Path, progress, cancel, offset: int = 0, stall: 
         body = f"{percent}%  {human(state['done'])}/{human(total_size)}{speed}{tail}{extra}"
         return body, percent
 
+    reported = {"percent": -1, "at": 0.0}
+
     def confirmed(count: int) -> None:
         now = time.monotonic()
         state["done"] = count
@@ -100,10 +99,20 @@ def push_update(session, local: Path, progress, cancel, offset: int = 0, stall: 
         span = samples[-1][0] - samples[0][0]
         if span > 0.5:
             state["speed"] = (samples[-1][1] - samples[0][1]) / span
+        percent = count * 100 // total_size
+        if percent == reported["percent"] and now - reported["at"] < 1 and percent != 100:
+            return
+        reported["percent"] = percent
+        reported["at"] = now
         progress(*text())
 
     def idle(seconds: int) -> None:
-        progress(*text(f"  已 {seconds} 秒没有进展，{max(0, stall - seconds)} 秒后断开重连"))
+        remain = max(0, stall - seconds)
+        if remain > 30:
+            extra = f"  板子响应慢，已等待 {seconds} 秒，连接保持中"
+        else:
+            extra = f"  已 {seconds} 秒没有回应，{remain} 秒后才断开重连"
+        progress(*text(extra))
 
     watcher = threading.Thread(target=_watch, args=(state, transport, cancel, stall, idle), daemon=True)
     watcher.start()
@@ -111,34 +120,21 @@ def push_update(session, local: Path, progress, cancel, offset: int = 0, stall: 
         progress(*text())
         mode = "r+b" if offset else "wb"
         with source.open("rb") as reader, sftp.open(REMOTE_UPDATE, mode) as writer:
-            writer.set_pipelined(True)
+            writer.set_pipelined(False)
             if offset:
                 reader.seek(offset)
                 writer.seek(offset)
             sent = offset
-            sizes: list[int] = []
-            acked = {"bytes": offset}
-
-            def one_acked() -> None:
-                acked["bytes"] += sizes.pop(0) if sizes else 0
-                state["done"] = acked["bytes"]
-                state["beat"] = time.monotonic()
-
             while True:
                 if cancel.is_set():
                     raise SshError("已停止")
                 chunk = reader.read(CHUNK)
                 if not chunk:
                     break
-                writer.write(chunk)
                 state["beat"] = time.monotonic()
+                writer.write(chunk)
                 sent += len(chunk)
-                sizes.append(len(chunk))
-                if sent - acked["bytes"] >= WINDOW_BYTES:
-                    _drain(sftp, writer, one_acked)
-                    confirmed(acked["bytes"])
-            _drain(sftp, writer, one_acked)
-            confirmed(sent)
+                confirmed(sent)
         state["beat"] = time.monotonic()
         size_now = sftp.stat(REMOTE_UPDATE).st_size
     except Exception as exc:
@@ -154,20 +150,6 @@ def push_update(session, local: Path, progress, cancel, offset: int = 0, stall: 
     if size_now != total_size:
         raise SshError(f"大小不一致：本机 {total_size}，板上 {size_now}")
     return size_now
-
-
-def _drain(sftp, writer, acked) -> None:
-    """等前面发出的写请求全部被板子确认。每确认一个请求调用一次 acked。"""
-    reqs = getattr(writer, "_reqs", None)
-    if reqs is None:
-        writer.flush()
-        return
-    while reqs:
-        req = reqs.popleft()
-        kind, _msg = sftp._read_response(req)
-        if kind is not None and kind != 101:
-            raise OSError(f"板上返回异常应答 {kind}")
-        acked()
 
 
 def _classify(exc: Exception, state: dict, total: int, stall: int) -> SshError:
@@ -368,6 +350,8 @@ def _listing(session, cancel) -> str:
 
 
 def self_check_ota() -> None:
+    if STALL_DEFAULT < 120:
+        raise RuntimeError("无响应等待太短，慢速传输会被当成断线")
     if REMOTE_UPDATE != "/userdata/update.img":
         raise RuntimeError("升级路径被改动")
     if "update ota" not in OTA_SCRIPT or ">" in OTA_SCRIPT or LIST_SCRIPT.count("update.img") != 1:
