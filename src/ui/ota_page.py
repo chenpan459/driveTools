@@ -5,6 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from device.ota import RETRY_DEFAULT, STALL_DEFAULT
 from ui.theme import BG, MUTED, PANEL
 
 
@@ -21,6 +22,8 @@ class OtaPage:
         self.port_var = tk.StringVar(value=app.port_var.get() or "22")
         self.user_var = tk.StringVar(value=app.user_var.get() or "root")
         self.password_var = tk.StringVar(value=app.password_var.get())
+        self.stall_var = tk.StringVar(value=str(STALL_DEFAULT))
+        self.retry_var = tk.StringVar(value=str(RETRY_DEFAULT))
         self.targets_data: list[dict] = []
         self._build()
 
@@ -34,8 +37,10 @@ class OtaPage:
         push = app.kit.button(bar, "推送", app._push_ota, "send", "blue")
         upgrade = app.kit.button(bar, "升级", app._start_ota, "box", "amber")
         push.pack(side="left", padx=(0, 6))
-        upgrade.pack(side="left")
+        upgrade.pack(side="left", padx=(0, 14))
         self.buttons.extend((push, upgrade))
+        app.kit.field(bar, "卡住判定(秒)", self.stall_var, 5, BG)
+        app.kit.field(bar, "重连次数", self.retry_var, 4, BG)
         note = tk.Frame(self.frame, bg=BG)
         note.pack(fill="x", padx=16, pady=(8, 0))
         app.kit.caption(
@@ -149,6 +154,21 @@ class OtaPage:
                 port = 0
             self.targets_data = [item for item in self.targets_data if not (item["host"] == host and item["port"] == port)]
             self.tree.delete(iid)
+
+    def weak_settings(self) -> tuple[int, int] | None:
+        try:
+            stall = int(self.stall_var.get().strip())
+            retries = int(self.retry_var.get().strip())
+        except ValueError:
+            messagebox.showerror("编码卡视频节点", "卡住判定和重连次数应为数字")
+            return None
+        if not 10 <= stall <= 600:
+            messagebox.showerror("编码卡视频节点", "卡住判定应在 10 到 600 秒之间")
+            return None
+        if not 0 <= retries <= 50:
+            messagebox.showerror("编码卡视频节点", "重连次数应在 0 到 50 之间")
+            return None
+        return stall, retries
 
     def targets(self) -> list[dict]:
         return [dict(item) for item in self.targets_data]

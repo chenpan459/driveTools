@@ -18,7 +18,18 @@ from analyze.probe import build_model_script, build_status_script, judge, parse_
 from analyze.profiles import app_dir
 from analyze.report import detail_text, new_report_dir, write_report
 from device.hosts import find_host, load_hosts, save_hosts
-from device.ota import PUSH_RETRIES, PushStalled, push_update, remote_size, run_ota, verify_update
+from device.ota import (
+    BACKOFF,
+    Md5Mismatch,
+    PushStalled,
+    check_space,
+    human,
+    push_update,
+    remote_size,
+    resume_point,
+    run_ota,
+    verify_update,
+)
 from device.ssh_session import SshError, SshSession, explain
 from ui.kit import UiKit
 from ui.cardlog_page import CardLogPage
@@ -766,11 +777,21 @@ class DesktopApp:
         if not local or not Path(local).is_file():
             messagebox.showinfo("编码卡视频节点", "请选择升级镜像")
             return
-        self._run(lambda: self._push_ota_task(forms, Path(local)))
+        weak = self.ota.weak_settings()
+        if weak is None:
+            return
+        self._run(lambda: self._push_ota_task(forms, Path(local), *weak))
 
-    def _push_ota_task(self, forms: list[dict], local: Path) -> None:
-        lines = [f"本机文件：{local}", "板上路径：/userdata/update.img", f"共 {len(forms)} 台", ""]
-        done = self._each_ota(forms, lines, lambda form, index: self._push_one(form, index, len(forms), local))
+    def _push_ota_task(self, forms: list[dict], local: Path, stall: int, retries: int) -> None:
+        lines = [
+            f"本机文件：{local}（{human(local.stat().st_size)}）",
+            "板上路径：/userdata/update.img",
+            f"共 {len(forms)} 台；{stall} 秒无进展判为卡住，最多重连续传 {retries} 次",
+            "",
+        ]
+        done = self._each_ota(
+            forms, lines, lambda form, index: self._push_one(form, index, len(forms), local, stall, retries),
+        )
         text = "\n".join(lines).rstrip() + "\n"
 
         def show() -> None:
@@ -779,34 +800,78 @@ class DesktopApp:
 
         self._ui(show)
 
-    def _push_one(self, form: dict, index: int, total: int, local: Path) -> str:
+    def _push_one(self, form: dict, index: int, total: int, local: Path, stall: int, retries: int) -> str:
         host = form["host"]
+        notes: list[str] = []
+        started = time.monotonic()
+
+        def note(text: str) -> None:
+            notes.append(f"{time.strftime('%H:%M:%S')} {text}")
 
         def progress(text: str, percent: int) -> None:
-            self._set_line(f"{index}/{total} {host} {text}")
-            self._ui(lambda: self.ota.set_current(f"{host} 推送 {percent}%", percent))
+            self._set_line(f"{index}/{total} {host} 推送 {text}")
+            self._ui(lambda: self.ota.set_current(f"{host} {text}", percent))
 
-        notes = []
-        offset = 0
-        for attempt in range(PUSH_RETRIES + 1):
+        self._ui(lambda: self.ota.set_current(f"{host} 检查板上空间和断点", None))
+        offset, resumed = resume_point(self.session, local, self.cancel, stall)
+        if resumed:
+            note(resumed)
+        note(check_space(self.session, local, offset, self.cancel))
+        for full_try in range(2):
+            self._transfer(form, local, stall, retries, offset, progress, note)
+            self._set_line(f"{index}/{total} {host} 推送完成，正在校验 md5 …")
+            self._ui(lambda: self.ota.set_current(f"{host} 正在校验 md5", None))
             try:
-                push_update(self.session, local, progress, self.cancel, offset)
+                checked = verify_update(self.session, local, self.cancel)
                 break
+            except Md5Mismatch as exc:
+                if full_try:
+                    raise
+                note(f"{str(exc).splitlines()[0]}，从头重新推送一次")
+                offset = 0
+        cost = int(time.monotonic() - started)
+        note(f"推送完成，用时 {cost // 60} 分 {cost % 60} 秒")
+        return f"[{host}] 推送完成\n" + "\n".join(notes) + "\n" + checked
+
+    def _transfer(self, form: dict, local: Path, stall: int, retries: int, offset: int, progress, note) -> None:
+        """推送一台。网络卡住或断开时退避、重连，再从板上已有的字节续传。"""
+        host = form["host"]
+        failures = 0
+        while True:
+            try:
+                push_update(self.session, local, progress, self.cancel, offset, stall)
+                return
             except PushStalled as exc:
-                if self.cancel.is_set() or attempt == PUSH_RETRIES:
-                    raise SshError(f"{exc}，已重试 {attempt} 次仍未完成") from exc
-                notes.append(f"{exc}，第 {attempt + 1} 次重连续传")
-                self._set_line(f"{index}/{total} {host} {exc}，正在重连续传…")
-                self._ui(lambda: self.ota.set_current(f"{host} 网络卡住，正在重连续传", None))
+                reason = str(exc)
+                done = exc.done
+            if self.cancel.is_set():
+                raise SshError("已停止")
+            failures += 1
+            note(reason)
+            if failures > retries:
+                raise SshError(f"{reason}。已重连续传 {retries} 次仍未完成，网络恢复后再推送会从断点继续")
+            while True:
+                wait = BACKOFF[min(failures - 1, len(BACKOFF) - 1)]
+                for left in range(wait, 0, -1):
+                    if self.cancel.is_set():
+                        raise SshError("已停止")
+                    self._ui(lambda s=left, n=failures: self.ota.set_current(
+                        f"{host} {reason}；{s} 秒后第 {n}/{retries} 次重连", None,
+                    ))
+                    time.sleep(1)
                 self.session.close()
-                time.sleep(3)
-                self._ensure(form, read_model=False)
-                offset = min(remote_size(self.session), exc.done)
-        self._set_line(f"{index}/{total} {host} 推送完成，正在校验 md5 …")
-        self._ui(lambda: self.ota.set_current(f"{host} 正在校验 md5", None))
-        checked = verify_update(self.session, local, self.cancel)
-        head = "\n".join(notes)
-        return f"[{host}] 推送完成\n" + (head + "\n" if head else "") + checked
+                try:
+                    self._ensure(form, read_model=False)
+                    offset = min(remote_size(self.session, stall), done)
+                    break
+                except Exception as exc:
+                    if self.cancel.is_set():
+                        raise SshError("已停止") from exc
+                    failures += 1
+                    note(f"第 {failures - 1} 次重连失败：{explain(exc)}")
+                    if failures > retries:
+                        raise SshError(f"重连失败：{explain(exc)}。已重试 {retries} 次") from exc
+            note(f"第 {failures} 次重连成功，从 {human(offset)} 续传")
 
     def _start_ota(self) -> None:
         forms = self._ota_forms()
