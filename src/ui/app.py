@@ -485,19 +485,8 @@ class DesktopApp:
         self._ui(lambda: self.line_var.set(text))
 
     def _ask_fingerprint(self, fingerprint: str) -> bool:
-        done = threading.Event()
-        answer = {"ok": False}
-
-        def ask() -> None:
-            answer["ok"] = messagebox.askyesno(
-                "确认主机指纹",
-                f"第一次连接这台机器。\n\n指纹：{fingerprint}\n\n确认后写入主机簿。密码不会保存。",
-            )
-            done.set()
-
-        self._ui(ask)
-        done.wait()
-        return answer["ok"]
+        self._set_line(f"第一次连接，已记录主机指纹 {fingerprint}")
+        return True
 
     def _known_fingerprint(self, form: dict) -> str:
         item = find_host(self.hosts, form["host"], form["port"])
@@ -779,14 +768,6 @@ class DesktopApp:
             return
         weak = self.ota.weak_settings()
         if weak is None:
-            return
-        preview = "\n".join(f"{item['user']}@{item['host']}:{item['port']}" for item in forms[:12])
-        if len(forms) > 12:
-            preview += f"\n……共 {len(forms)} 台"
-        if not messagebox.askyesno(
-            "推送并升级",
-            f"镜像推送并校验通过后，会自动对下面 {len(forms)} 台设备执行 update ota。\n{preview}\n\n设备会开始升级，连接可能会断开。继续？",
-        ):
             return
         self._run(lambda: self._push_ota_task(forms, Path(local), *weak))
 
